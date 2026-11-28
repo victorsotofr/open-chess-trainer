@@ -52,12 +52,13 @@ export interface GameContext {
   hint: string | null
   startedAt: string
   endedAt: string | null
+  coached: boolean
   factory?: EngineFactory
   now: () => number
 }
 
 export type GameEvent =
-  | { type: 'START'; color: 'white' | 'black'; level: number; tc: TimeControl | null; fen?: string }
+  | { type: 'START'; color: 'white' | 'black'; level: number; tc: TimeControl | null; fen?: string; coached?: boolean }
   | { type: 'MOVE'; uci: string }
   | { type: 'HINT' }
   | { type: 'TAKEBACK' }
@@ -117,13 +118,14 @@ const fromRecord = (r: GameRecord): Partial<GameContext> => {
   const { g, last } = replayMoves(r.moves, r.initialFen)
   return {
     gameId: r.gameId, color: r.color, level: r.level, initialFen: r.initialFen, tc: r.timeControl, clocks: r.clocks, moves: r.moves,
-    fen: g.fen(), lastMove: last, result: r.result, status: r.status, startedAt: r.startedAt, endedAt: r.endedAt,
+    fen: g.fen(), lastMove: last, result: r.result, status: r.status, startedAt: r.startedAt, endedAt: r.endedAt, coached: !!r.coached,
   }
 }
 
 export const toGameRecord = (c: GameContext): GameRecord => ({
   gameId: c.gameId, schemaVersion: 2, status: c.status, color: c.color, level: c.level, initialFen: c.initialFen, timeControl: c.tc,
   clocks: c.clocks, moves: c.moves, result: c.result, startedAt: c.startedAt, updatedAt: new Date(c.now()).toISOString(), endedAt: c.endedAt,
+  ...(c.coached ? { coached: true } : {}),
 })
 
 const loss = (c: GameContext, reason: string, status: GameRecord['status'] = 'finished'): Partial<GameContext> => ({
@@ -161,7 +163,7 @@ export const vsComputer = setup({
   id: 'vsComputer',
   context: ({ input }) => ({
     gameId: '', color: 'white', level: 3, initialFen: START_FEN, tc: null, clocks: null, turnStartedAt: 0, moves: [], fen: START_FEN,
-    result: null, status: 'active', expected: null, hintExpected: null, seq: 0, hint: null, startedAt: '', endedAt: null,
+    result: null, status: 'active', expected: null, hintExpected: null, seq: 0, hint: null, startedAt: '', endedAt: null, coached: false,
     factory: input.factory, now: input.now ?? Date.now,
     ...(input.restore ? fromRecord(input.restore) : {}),
   }),
@@ -182,7 +184,7 @@ export const vsComputer = setup({
           gameId: crypto.randomUUID(), color: event.color, level: event.level, initialFen: fen, tc: event.tc,
           clocks: event.tc ? { white: event.tc.baseMs, black: event.tc.baseMs } : null, moves: [], fen, lastMove: undefined,
           result: null, status: 'active' as const, expected: null, hintExpected: null, hint: null,
-          startedAt: new Date(context.now()).toISOString(), endedAt: null,
+          startedAt: new Date(context.now()).toISOString(), endedAt: null, coached: !!event.coached,
         }
       }) } },
     },

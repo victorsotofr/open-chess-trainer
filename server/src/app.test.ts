@@ -26,7 +26,7 @@ describe('authorization on every progress route', () => {
   const routes: [string, RequestInit?][] = [
     ['/api/progress'], ['/api/events', post({ events: [] })], ['/api/sessions'],
     ['/api/sessions/dev1', { method: 'PUT', body: JSON.stringify({ record: null }) }], ['/api/profile', { method: 'PUT', body: '{}' }],
-    ['/api/games'], ['/api/games', post({ games: [] })],
+    ['/api/games'], ['/api/games', post({ games: [] })], ['/api/drills'], ['/api/drills', post({ drills: [] })],
   ]
   for (const [path, init] of routes) {
     it(`${init?.method ?? 'GET'} ${path}: 401 signed out, 403 not invited`, async () => {

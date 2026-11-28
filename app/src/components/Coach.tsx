@@ -6,11 +6,13 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useRouterState } from '@tanstack/react-router'
 import { playRating } from '@shared/rating'
 import { useApp } from '../app/data'
-import { activeGame, db, getMeta, setMeta, useLive } from '../core/store'
+import { activeGame, db, getMeta, listDrills, setMeta, useLive, type GameAnalysis } from '../core/store'
+import { isDrillDue, type DrillRecord } from '@shared/drills'
+import { blunderHistory, blunderTrend } from '../lib/insights'
 import { reviewFacts } from '../lib/review'
 import { isCurrent } from '../lib/mistakes'
 import { useAi } from '../lib/useAi'
-import { doneCoachRequest, reviewWithCoach, useCoachRequest } from '../lib/coachBus'
+import { doneCoachRequest, reviewWithCoach, setCoachOpen, useCoachOpen, useCoachRequest } from '../lib/coachBus'
 import { analyseGame } from '../lib/analysis'
 import { levelElo, parseReply, readAnswer, snapshot, withoutPartialToken } from '../lib/coach'
 import { useCoach } from '../lib/useCoach'
@@ -21,27 +23,41 @@ interface Msg { role: 'user' | 'assistant'; content: string; actions?: string[];
 
 const PROGRAM = 'Make me a one-week programme: what to study, what to play, and how I will know it is working.'
 
-export default function Coach() {
-  const app = useApp()
+/** The coach is unavailable while you solve or play, so it can never act as a free hint. */
+function useCoachHidden() {
   const path = useRouterState({ select: (s) => s.location.pathname })
   const playing = useLive(async () => !!(await activeGame()), [], false)
-  const [open, setOpen] = useState(false)
-  const hidden = path === '/session' || path === '/rush' || (path === '/play' && playing)
-  useEffect(() => { if (hidden) setOpen(false) }, [hidden])
-  const request = useCoachRequest()
-  useEffect(() => { if (request && !hidden) setOpen(true) }, [request, hidden])
-  useEffect(() => {
-    if (!open) return
-    const h = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
-    addEventListener('keydown', h); return () => removeEventListener('keydown', h)
-  }, [open])
-  if (hidden || app.auth === 'checking') return null
-  if (open) return <Drawer onClose={() => { doneCoachRequest(); setOpen(false) }} />
+  return path === '/session' || path === '/rush' || path === '/drills' || (path === '/play' && playing)
+}
+
+/** Top-bar button. */
+export function CoachButton() {
+  const app = useApp()
+  const hidden = useCoachHidden()
+  const open = useCoachOpen()
+  if (app.auth === 'checking') return null
   return (
-    <button className={`btn btn-primary fixed right-4 z-30 md:bottom-6 ${path === '/play' ? 'bottom-[156px]' : 'bottom-[72px]'}`} onClick={() => setOpen(true)} aria-label="Open the coach">
-      <span className="pixel">♞</span> Coach
+    <button className={`btn !px-2 !py-1 text-[11px] ${open ? 'btn-primary' : ''}`} disabled={hidden} onClick={() => setCoachOpen(!open)} aria-label="Open the coach"
+      title={hidden ? 'The coach waits until you finish solving or playing' : 'Coach: what to study, what to play, game reviews'}>
+      <span className="pixel">♞</span><span className="hidden sm:inline">Coach</span>
     </button>
   )
+}
+
+/** The drawer, mounted once in the shell. */
+export default function Coach() {
+  const hidden = useCoachHidden()
+  const open = useCoachOpen()
+  useEffect(() => { if (hidden) setCoachOpen(false) }, [hidden])
+  const request = useCoachRequest()
+  useEffect(() => { if (request && !hidden) setCoachOpen(true) }, [request, hidden])
+  useEffect(() => {
+    if (!open) return
+    const h = (e: KeyboardEvent) => { if (e.key === 'Escape') setCoachOpen(false) }
+    addEventListener('keydown', h); return () => removeEventListener('keydown', h)
+  }, [open])
+  if (hidden || !open) return null
+  return <Drawer onClose={() => { doneCoachRequest(); setCoachOpen(false) }} />
 }
 
 /** Analyse recent games one at a time while the drawer is open. */
@@ -67,6 +83,8 @@ function Drawer({ onClose }: { onClose: () => void }) {
   const pending = coach.pending.filter((g) => g.gameId !== gameId)
   useAnalysePending(pending)
   const wanted = useCoachRequest()
+  const drills = useLive(() => listDrills(), [], [] as DrillRecord[])
+  const analyses = useLive(() => db.analysis.toArray(), [], [] as GameAnalysis[])
   const [focus, setFocus] = useState<{ gameId: string; ply: number } | null>(null)
   const rating = playRating(coach.games, levelElo, START_FEN)
   const status = useAi()
@@ -105,7 +123,9 @@ function Drawer({ onClose }: { onClose: () => void }) {
     if (!q || busy || !chat) return
     const facts = snapshot({ games: coach.games, findings: coach.findings, exercises: coach.exercises, progress: app.progress, today: app.today,
       streak: app.streak, dailyGoal: app.profile.dailyGoal, openChapters: coach.openChapters })
-    const sentFacts = ready ? { ...facts, gameOnScreen: reviewFacts(game, analysis.positions, ply) } : facts
+    const extra = { drills: { dueToday: drills.filter((d) => isDrillDue(d, app.today)).length, total: drills.length, mastered: drills.filter((d) => d.box === 0).length },
+      blundersPerGame: blunderTrend(blunderHistory(coach.games, analyses)), actionsHelp: 'there is no token for drills; mention the Drills page in words' }
+    const sentFacts = ready ? { ...facts, ...extra, gameOnScreen: reviewFacts(game, analysis.positions, ply) } : { ...facts, ...extra }
     const history = [...chat, { role: 'user' as const, content: q }]
     setChat(history); setInput(''); setError(''); setBusy(true); setLive(null)
     const abort = new AbortController()

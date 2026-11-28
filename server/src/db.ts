@@ -34,6 +34,15 @@ export function openDb(path: string): DB {
       PRIMARY KEY (user_id, game_id)
     );
     CREATE INDEX IF NOT EXISTS games_user_ts ON games (user_id, server_ts);
+    CREATE TABLE IF NOT EXISTS drills (
+      user_id   TEXT NOT NULL,
+      drill_id  TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      server_ts TEXT NOT NULL,
+      payload   TEXT NOT NULL,
+      PRIMARY KEY (user_id, drill_id)
+    );
+    CREATE INDEX IF NOT EXISTS drills_user_ts ON drills (user_id, server_ts);
     CREATE TABLE IF NOT EXISTS feedback (
       id         TEXT PRIMARY KEY,          -- client UUID: retries are idempotent
       created_at TEXT NOT NULL,

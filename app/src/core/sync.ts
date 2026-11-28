@@ -1,5 +1,6 @@
 /** Network side of sync. Any network failure surfaces as OfflineError (the machine backs off). */
-import { db, getMeta, getProfile, loadSession, mergeGames, setMeta } from './store'
+import { db, getMeta, getProfile, loadSession, mergeDrills, mergeGames, setMeta } from './store'
+import type { DrillRecord } from '@shared/drills'
 import type { GameRecord } from '@shared/game'
 import { OfflineError } from '../machines/sync'
 import type { AttemptEvent } from '@shared/progress'
@@ -75,7 +76,23 @@ export async function flush(): Promise<{ pushed: number; pulled: number }> {
     gc = gp.cursor
     await setMeta('gamesCursor', gc)
   } while (gp.more)
-  return { pushed: pushed + unsynced.length, pulled }
+  // 5. drills: same rule as games
+  const drills = (await db.drills.toArray()).filter((d) => !d.synced)
+  for (let i = 0; i < drills.length; i += 200) {
+    const chunk = drills.slice(i, i + 200).map(({ synced: _s, ...d }) => d)
+    const r = await api('/api/drills', { method: 'POST', body: JSON.stringify({ drills: chunk }) })
+    const { acked } = (await r.json()) as { acked: string[] }
+    await db.drills.where('drillId').anyOf(acked).modify({ synced: true })
+  }
+  let dc = await getMeta<string>('drillsCursor', '')
+  let dp: { drills: DrillRecord[]; cursor: string; more: boolean }
+  do {
+    dp = (await (await api(`/api/drills?since=${encodeURIComponent(dc)}`)).json())
+    await mergeDrills(dp.drills)
+    dc = dp.cursor
+    await setMeta('drillsCursor', dc)
+  } while (dp.more)
+  return { pushed: pushed + unsynced.length + drills.length, pulled }
 }
 
 export interface RemoteSession { deviceId: string; device: string | null; updatedAt: string; record: SessionRecord }

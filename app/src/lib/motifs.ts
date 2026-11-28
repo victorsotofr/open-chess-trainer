@@ -34,7 +34,7 @@ function exchange(g: Chess, square: string): number {
 }
 
 /** Net material a specific capture wins, after the best recaptures. */
-function captureGain(fen: string, m: Move): number {
+export function captureGain(fen: string, m: Move): number {
   if (!m.captured) return 0
   const g = new Chess(fen)
   g.move(m)

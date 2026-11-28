@@ -10,6 +10,7 @@ import About from './views/About'
 import Play from './views/Play'
 import Rush from './views/Rush'
 import GameReview from './views/GameReview'
+import Drills from './views/Drills'
 
 // Routes are declared one by one so their paths stay literal types (typed <Link to>).
 const root = createRootRoute({ component: Shell })
@@ -23,9 +24,10 @@ const about = createRoute({ getParentRoute: () => root, path: '/about', componen
 const play = createRoute({ getParentRoute: () => root, path: '/play', component: Play,
   validateSearch: (s: Record<string, unknown>): { level?: number } => (Number.isInteger(s.level) && Number(s.level) >= 1 && Number(s.level) <= 8 ? { level: Number(s.level) } : {}) })
 const playReview = createRoute({ getParentRoute: () => root, path: '/play/$gameId', component: GameReview })
+const drills = createRoute({ getParentRoute: () => root, path: '/drills', component: Drills })
 const rush = createRoute({ getParentRoute: () => root, path: '/rush', component: Rush })
 
-export const routeTree = root.addChildren([home, learn, chapter, session, review, stats, about, play, playReview, rush])
+export const routeTree = root.addChildren([home, learn, chapter, session, review, stats, about, play, playReview, rush, drills])
 function RouteError({ error, reset }: { error: unknown; reset: () => void }) {
   return (
     <div className="mx-auto mt-16 max-w-xl panel p-6">

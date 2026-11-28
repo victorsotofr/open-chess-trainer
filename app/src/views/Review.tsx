@@ -5,6 +5,9 @@ import { BookGate, PAGE, PageHeader, SectionLabel } from '../components/common'
 import Board from '../components/Board'
 import { startRun } from '../core/store'
 import { INTERVALS, addDays } from '@shared/progress'
+import { Link } from '@tanstack/react-router'
+import { listDrills, useLive } from '../core/store'
+import { isDrillDue, type DrillRecord } from '@shared/drills'
 
 export default function Review() { return <BookGate><ReviewView /></BookGate> }
 
@@ -28,7 +31,8 @@ function ReviewView() {
 
   return (
     <div className={PAGE}>
-      <PageHeader title="REVIEW" sub="Puzzles you missed come back on a spaced schedule until they stick." />
+      <PageHeader title="REVIEW" sub="Puzzles you missed, and mistakes from your own games, come back on a spaced schedule until they stick." />
+      <GameDrills />
       <div className="grid gap-4 md:grid-cols-[1.2fr_1fr]">
         <div className="panel flex flex-col justify-between p-6">
           <div className="label">Fix my mistakes</div>
@@ -77,5 +81,17 @@ function ReviewView() {
         </div>
       )}
     </div>
+  )
+}
+
+function GameDrills() {
+  const app = useApp()
+  const drills = useLive(() => listDrills(), [], [] as DrillRecord[])
+  const due = drills.filter((d) => isDrillDue(d, app.today)).length
+  return (
+    <Link to="/drills" className="panel mb-4 flex flex-wrap items-center justify-between gap-3 border-accent p-4 hover:border-ink">
+      <div><div className="label">Your game mistakes</div><div className="mt-1 text-[13px]">{drills.length ? <><span className="pixel text-[22px]">{due}</span> due today · {drills.length} drills from your games</> : 'Analyse your games to turn their mistakes into drills.'}</div></div>
+      <span className="btn btn-primary">{due ? 'Drill now' : 'Open drills'} →</span>
+    </Link>
   )
 }

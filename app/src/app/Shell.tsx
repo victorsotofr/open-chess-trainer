@@ -1,9 +1,11 @@
 import { Link, Outlet, useRouterState } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { useApp } from './data'
-import { updateProfile } from '../core/store'
+import { updateProfile, useLive } from '../core/store'
 import { FeedbackButton } from '../components/Feedback'
-import Coach from '../components/Coach'
+import Coach, { CoachButton } from '../components/Coach'
+import { listDrills } from '../core/store'
+import { isDrillDue } from '@shared/drills'
 
 const NAV = [
   { to: '/play', label: 'Play' },
@@ -17,13 +19,14 @@ export default function Shell() {
   const app = useApp()
   const path = useRouterState({ select: (s) => s.location.pathname })
   useEffect(() => { document.documentElement.dataset.theme = app.profile.theme }, [app.profile.theme])
-  const active = (to: string) => path === to || path.startsWith(to + '/') || (to === '/learn' && path === '/session')
+  const active = (to: string) => path === to || path.startsWith(to + '/') || (to === '/learn' && path === '/session') || (to === '/review' && path === '/drills')
+  const drillsDue = useLive(async () => (await listDrills()).filter((d) => isDrillDue(d, app.today)).length, [app.today], 0)
   const goalSquares = Array.from({ length: Math.min(app.profile.dailyGoal, 10) }, (_, i) => i < app.todayCount)
 
   const navItems = NAV.map((n) => (
     <Link key={n.to} to={n.to} className={`px-2 py-1 uppercase tracking-[.1em] text-[12px] ${active(n.to) ? 'bg-accent text-accent-ink' : 'text-muted hover:text-ink'}`}>
       <span className={active(n.to) ? '' : 'bracket'}>{n.label}</span>
-      {n.to === '/review' && app.due.length > 0 && <span className="ml-1 pixel">·{app.due.length}</span>}
+      {n.to === '/review' && app.due.length + drillsDue > 0 && <span className="ml-1 pixel">·{app.due.length + drillsDue}</span>}
     </Link>
   ))
 
@@ -45,6 +48,7 @@ export default function Shell() {
             </div>
             <div className="mt-1 h-[3px] bg-line"><div className="h-full bg-accent transition-[width] duration-500" style={{ width: `${Math.round(app.level.progress * 100)}%` }} /></div>
           </Link>
+          <CoachButton />
           <FeedbackButton />
           <AccountBadge />
           <button className="btn btn-ghost !px-2" aria-label="Toggle light/dark theme"

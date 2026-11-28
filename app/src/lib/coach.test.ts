@@ -43,6 +43,16 @@ describe('snapshot', () => {
   })
 })
 
+describe('imported games', () => {
+  it('sends the chess.com rating but never the opponent’s name', () => {
+    const imported: GameRecord = { ...game(1, 0, 'win'), source: 'chess.com', opponent: { name: 'SECRET-OPPONENT', rating: 810 }, myRating: 829, timeControl: { baseMs: 600_000, incMs: 0 } }
+    const s = snapshot({ games: [imported], findings: [], exercises, progress, today: '2026-11-10', streak: 1, dailyGoal: 10, openChapters: [1] })
+    expect(JSON.stringify(s)).not.toContain('SECRET')
+    expect(s.chesscom).toMatchObject([{ speed: 'rapid', rating: 829 }])
+    expect(s.rating.ratedGames).toBe(0)
+  })
+})
+
 describe('parseReply', () => {
   it('turns only offered tokens into buttons', () => {
     expect(parseReply('Do [[practise:3]] then [[practise:9]].', ['practise:3'])).toEqual([{ text: 'Do ' }, { action: 'practise', n: 3 }, { text: ' then [[practise:9]].' }])

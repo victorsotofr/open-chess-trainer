@@ -4,7 +4,10 @@ import { Credit, SectionLabel } from '../components/common'
 import { startRun } from '../core/store'
 import { rushBest } from '../machines/rush'
 import { adoptSession, otherDeviceSessions, type RemoteSession } from '../core/sync'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { listDrills, useLive } from '../core/store'
+import { isDrillDue, type DrillRecord } from '@shared/drills'
+import { dayIn } from '@shared/progress'
 import { useCoach } from '../lib/useCoach'
 import Practise from '../components/Practise'
 import { LEVELS } from '../machines/vsComputer'
@@ -109,27 +112,37 @@ export default function Home() {
   )
 }
 
-/** What to study and what to play next, from your games and puzzle history. */
+/** Today's plan, about 30 minutes: fix your game mistakes, review puzzles, one chapter, one slow game. Ticks itself off. */
 function NextUp() {
-  const { needs, suggested, pending } = useCoach()
+  const app = useApp()
+  const { needs, suggested, pending, games } = useCoach()
+  const drills = useLive(() => listDrills(), [], [] as DrillRecord[])
+  const drillsDue = drills.filter((d) => isDrillDue(d, app.today)).length
+  const drilledToday = drills.filter((d) => d.lastAttemptAt && dayIn(d.lastAttemptAt, app.profile.timeZone) === app.today).length
+  const playedToday = games.some((g) => g.status !== 'active' && g.endedAt && dayIn(g.endedAt, app.profile.timeZone) === app.today)
   const top = needs[0]
+  const steps: { label: string; detail: string; done: boolean; action: ReactNode }[] = [
+    { label: 'Fix your game mistakes', detail: drills.length ? `${drillsDue} due${drilledToday ? ` · ${drilledToday} done today` : ''}` : `no drills yet${pending.length ? ` · ${pending.length} games to analyse` : ''}`,
+      done: drills.length > 0 && drillsDue === 0, action: <Link to="/drills" className="btn !px-2 !py-1 !text-[11px]">▸ drills</Link> },
+    { label: 'Review missed puzzles', detail: `${app.due.length} due`, done: app.due.length === 0, action: <Link to="/review" className="btn !px-2 !py-1 !text-[11px]">▸ review</Link> },
+    { label: top ? 'Practise your weakest theme' : 'Continue the course', detail: `${app.todayCount}/${app.profile.dailyGoal} puzzles today`, done: app.todayCount >= app.profile.dailyGoal,
+      action: top ? <Practise chapter={top.chapter} /> : <Link to="/learn" className="btn !px-2 !py-1 !text-[11px]">▸ learn</Link> },
+    { label: 'Play one slow game, then review it', detail: `10 min or longer · ${suggested.reason}`, done: playedToday,
+      action: <Link to="/play" search={{ level: suggested.level }} className="btn !px-2 !py-1 !text-[11px]">▸ play level {suggested.level} · {LEVELS[suggested.level - 1].label}</Link> },
+  ]
+  const done = steps.filter((s) => s.done).length
   return (
-    <div className="panel mt-6 grid gap-4 p-5 md:grid-cols-2">
-      <div>
-        <div className="label mb-2">Next up · study</div>
-        {top ? (
-          <>
-            <div className="mb-2 text-[12px] text-muted">{[top.inGames && `${top.inGames} mistake${top.inGames > 1 ? 's' : ''} in your games`, top.due && `${top.due} due`, top.firstTry !== null && `${Math.round(top.firstTry * 100)}% first try`].filter(Boolean).join(' · ')}</div>
-            <Practise chapter={top.chapter} />
-          </>
-        ) : <div className="text-[12px] text-muted">Nothing stands out yet. Continue your chapter.</div>}
-        {pending.length > 0 && <div className="mt-2 text-[11px] text-faint">{pending.length} game{pending.length > 1 ? 's' : ''} not analysed yet: open the Coach.</div>}
-      </div>
-      <div>
-        <div className="label mb-2">Next up · play</div>
-        <div className="mb-2 text-[12px] text-muted">{suggested.reason}</div>
-        <Link to="/play" search={{ level: suggested.level }} className="btn !px-2 !py-1 !text-[11px]">▸ play level {suggested.level} · {LEVELS[suggested.level - 1].label}</Link>
-      </div>
+    <div className="panel mt-6 p-5">
+      <div className="mb-3 flex items-baseline justify-between"><span className="label">Today's plan · about 30 min</span><span className="pixel text-[14px]">{done}/{steps.length}</span></div>
+      <ol className="space-y-3">
+        {steps.map((s, i) => (
+          <li key={s.label} className="grid grid-cols-[1.5em_1fr] items-start gap-x-2 text-[13px] sm:grid-cols-[1.5em_1fr_auto]">
+            <span className={`pixel ${s.done ? 'text-good' : 'text-faint'}`}>{s.done ? '✓' : i + 1}</span>
+            <div className={s.done ? 'text-muted line-through' : ''}>{s.label}<div className="text-[11px] text-muted no-underline">{s.detail}</div></div>
+            <div className="col-start-2 mt-1 sm:col-start-3 sm:mt-0">{s.action}</div>
+          </li>
+        ))}
+      </ol>
     </div>
   )
 }

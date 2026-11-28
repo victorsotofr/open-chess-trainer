@@ -16,6 +16,12 @@ export interface GameRecord {
   startedAt: string
   updatedAt: string
   endedAt: string | null
+  /** coach mode: the app warned about blunders and allowed takebacks, so the game is practice, not rated */
+  coached?: boolean
+  /** imported games only (level is 0): where it was played, against whom, and your rating there */
+  source?: 'chess.com'
+  opponent?: { name: string; rating: number | null }
+  myRating?: number | null
 }
 
 export const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'

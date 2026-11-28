@@ -10,6 +10,7 @@ import Dexie, { liveQuery, type Table } from 'dexie'
 import { useEffect, useState } from 'react'
 import type { AttemptEvent, PuzzleId, RunKind } from '@shared/progress'
 import { START_FEN, type GameRecord } from '@shared/game'
+import type { DrillRecord } from '@shared/drills'
 import { SESSION_SCHEMA_VERSION, upgradeSession, type PuzzleProgressRecord, type SessionRecord } from '@shared/session'
 
 export interface Profile {
@@ -35,6 +36,7 @@ class ChessDB extends Dexie {
   gamesV2!: Table<GameRecord & { synced?: boolean }, string>
   analysis!: Table<GameAnalysis, string>
   meta!: Table<{ key: string; value: unknown }, string>
+  drills!: Table<DrillRecord & { synced?: boolean }, string>
   events!: Table<AttemptEvent, string>
   outbox!: Table<OutboxEntry, string>
   sessions!: Table<SessionRecord, string>
@@ -68,6 +70,8 @@ class ChessDB extends Dexie {
     this.version(5).stores({ analysis: '&gameId' })
     // v6: sync bookkeeping (account that owns this local data, incremental-pull cursors)
     this.version(6).stores({ meta: '&key' })
+    // v7: your game mistakes as drills (synced)
+    this.version(7).stores({ drills: '&drillId, due, gameId' })
   }
 }
 
@@ -187,6 +191,13 @@ export async function abandonGame(g: GameRecord) {
   const now = new Date().toISOString()
   await saveGame({ ...g, status: 'abandoned', result: { winner: g.color === 'white' ? 'black' : 'white', reason: 'abandoned' }, endedAt: now, updatedAt: now })
 }
+export async function listDrills(): Promise<DrillRecord[]> { return (await db.drills.toArray()).filter((d) => d.status === 'active') }
+/** Merge drills from the server: newest updatedAt wins. */
+export async function mergeDrills(remote: DrillRecord[]) {
+  await db.transaction('rw', db.drills, async () => {
+    for (const d of remote) { const cur = await db.drills.get(d.drillId); if (!cur || cur.updatedAt < d.updatedAt) await db.drills.put({ ...d, synced: true }) }
+  })
+}
 export async function listGames(): Promise<GameRecord[]> {
   return (await db.gamesV2.orderBy('updatedAt').reverse().toArray()).filter((g) => g.status !== 'deleted' && (g.moves.length > 0 || g.status === 'active'))
 }
@@ -216,8 +227,8 @@ export async function bindOwner(userId: string): Promise<'adopted' | 'same' | 's
   const owner = await getMeta<string | null>('owner', null)
   if (owner === userId) return 'same'
   if (owner === null) { await setMeta('owner', userId); return 'adopted' }
-  await db.transaction('rw', [db.events, db.outbox, db.sessions, db.gamesV2, db.analysis, db.meta], async () => {
-    await Promise.all([db.events.clear(), db.outbox.clear(), db.sessions.clear(), db.gamesV2.clear(), db.analysis.clear(), db.meta.clear()])
+  await db.transaction('rw', [db.events, db.outbox, db.sessions, db.gamesV2, db.analysis, db.meta, db.drills], async () => {
+    await Promise.all([db.events.clear(), db.outbox.clear(), db.sessions.clear(), db.gamesV2.clear(), db.analysis.clear(), db.meta.clear(), db.drills.clear()])
     await db.meta.put({ key: 'owner', value: userId })
   })
   return 'switched'

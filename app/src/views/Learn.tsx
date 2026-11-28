@@ -15,6 +15,20 @@ function LearnMap() {
   return (
     <div className={PAGE}>
       <PageHeader title="LEARN" sub={<Credit />} right={app.profile.freePlay && <span className="label border border-line-strong px-2 py-1">free play on</span>} />
+      {(() => {
+        const doneList = chapters.map((c) => (app.chapterDone.get(c.chapter) ? 1 : 0))
+        const i = chapters.findIndex((_c, k) => isUnlocked(k, doneList, app.profile.freePlay) && !doneList[k])
+        const next = i >= 0 ? chapters[i] : null
+        if (!next) return null
+        const exs = app.byChapter.get(next.chapter)!
+        const solved = exs.filter((e) => app.progress.puzzles.get(e.id)).length
+        return (
+          <Link to="/learn/$chapter" params={{ chapter: String(next.chapter) }} className="panel mb-8 flex flex-wrap items-center justify-between gap-3 border-accent p-4 hover:border-ink">
+            <div><div className="label">Next lesson</div><div className="mt-1 text-[15px] font-semibold">{String(next.chapter).padStart(2, '0')} · {next.name}</div><div className="text-[11px] text-muted">{(() => { const k = completion(exs, app.progress, next.completeAfter ?? 12); return `${k.fresh}/${k.need} fresh solves to complete it and unlock the next chapter` })()}</div></div>
+            <span className="btn btn-primary">{solved ? 'Continue' : 'Start'} →</span>
+          </Link>
+        )
+      })()}
       {parts.map((part, pi) => (
         <section key={part} className="mb-8">
           <SectionLabel n={String(pi + 1).padStart(2, '0')}>{part}</SectionLabel>

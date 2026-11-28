@@ -53,7 +53,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   const sync = useSelector(syncRef, (s) => s.value as AppData['sync'])
   const pending = useLive(() => db.outbox.count(), [], 0)
   // finished/abandoned games sync right away; games in progress ride the periodic flush
-  const pendingGames = useLive(() => db.gamesV2.filter((g) => !g.synced && g.status !== 'active').count(), [], 0)
+  const pendingGames = useLive(async () => (await db.gamesV2.filter((g) => !g.synced && g.status !== 'active').count()) + (await db.drills.filter((d) => !d.synced).count()), [], 0)
 
   // auth drives sync and book access (independent machines, wired here)
   useEffect(() => {

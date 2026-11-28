@@ -11,7 +11,7 @@ export interface RatingPoint { gameId: string; at: string; rating: number; delta
 export interface RatingSummary { rating: number; games: number; history: RatingPoint[]; provisional: boolean }
 
 export function rated(g: GameRecord, startFen: string): boolean {
-  return (g.status === 'finished' || g.status === 'abandoned') && !!g.result && g.initialFen === startFen && g.moves.length >= 2
+  return !g.source && !g.coached && (g.status === 'finished' || g.status === 'abandoned') && !!g.result && g.initialFen === startFen && g.moves.length >= 2
 }
 
 export function playRating(games: GameRecord[], levelElo: (level: number) => number, startFen: string, start = 800): RatingSummary {

@@ -8,6 +8,9 @@ import { weekStats } from '../lib/gamify'
 import { listGames, useLive } from '../core/store'
 import { playRating, recordByLevel } from '@shared/rating'
 import { LEVELS, START_FEN } from '../machines/vsComputer'
+import { chesscomStats, type Speed } from '../lib/importPgn'
+import { blunderHistory, blunderTrend, openingResults, ratingSeries } from '../lib/insights'
+import { db, type GameAnalysis } from '../core/store'
 import type { GameRecord } from '@shared/game'
 import { Link } from '@tanstack/react-router'
 
@@ -63,6 +66,7 @@ export default function Stats() {
 
       <WeekCard />
       <RatingCard />
+      <ChesscomCard />
 
       <div className="mt-8 grid gap-6 lg:grid-cols-2">
         <section>
@@ -269,6 +273,83 @@ function RatingChart({ hist }: { hist: RatingPoint[] }) {
           <span className="flex items-center gap-1"><span className="inline-block w-3 border-t border-dashed border-line-strong" />start 800</span>
         </span>
       </div>
+    </div>
+  )
+}
+
+/** Your real ratings and results, from imported games, against your goal. */
+function ChesscomCard() {
+  const games = useLive(() => listGames(), [], [] as GameRecord[])
+  const analyses = useLive(() => db.analysis.toArray(), [], [] as GameAnalysis[])
+  const stats = chesscomStats(games)
+  const [speed, setSpeed] = useState<Speed>('rapid')
+  const series = ratingSeries(games, speed)
+  const openings = openingResults(games).slice(0, 8)
+  const trend = blunderTrend(blunderHistory(games, analyses))
+  if (!stats.length && !trend.games) return null
+  return (
+    <section className="mt-8">
+      <SectionLabel n="02b">chess.com · imported games</SectionLabel>
+      {stats.length > 0 && (
+        <div className="grid gap-3 md:grid-cols-3">
+          {stats.map((s) => (
+            <button key={s.speed} onClick={() => setSpeed(s.speed)} className={`panel p-4 text-left ${speed === s.speed ? 'border-accent' : 'hover:border-ink'}`}>
+              <div className="label">{s.speed} · as of {new Date(s.at).toLocaleDateString()}</div>
+              <div className="pixel mt-2 text-[34px] leading-none">{s.rating}</div>
+              <div className="mt-2 space-y-0.5 text-[11px] text-muted">
+                <div>{s.games} games: {s.w}W {s.d}D {s.l}L · White {s.asWhite} · Black {s.asBlack}</div>
+                {Object.keys(s.endings).length > 0 && <div>Losses by: {Object.entries(s.endings).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(', ')}</div>}
+                <div>{(() => { const m = [1000, 1500, 2000].find((x) => x > s.rating); return m ? `${m - s.rating} to ${m}` : '' })()}</div>
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
+      {series.length > 1 && <div className="panel mt-3 p-4"><GoalChart points={series} /></div>}
+      <div className="mt-3 grid gap-3 md:grid-cols-2">
+        <div className="panel p-4 text-[12px]">
+          <div className="label mb-2">Blunders per game</div>
+          {trend.games ? (
+            <>
+              <div><span className="pixel text-[28px]">{trend.recent}</span> <span className="text-muted">in your last {Math.min(10, trend.games)} analysed games{trend.before !== null ? `, ${trend.before} in the 10 before` : ''}</span></div>
+              <div className="mt-1 text-muted">{trend.clean} of {trend.games} analysed games without a blunder. Fewer blunders is the fastest way up.</div>
+            </>
+          ) : <div className="text-muted">Analyse your games in <Link to="/drills" className="underline">Drills</Link> to track this.</div>}
+        </div>
+        {openings.length > 0 && (
+          <div className="panel p-4 text-[12px]">
+            <div className="label mb-2">Your openings (chess.com)</div>
+            <table className="w-full"><tbody>
+              {openings.map((o) => <tr key={o.color + o.name} className="border-t border-line"><td className="py-1">{o.color === 'white' ? '□' : '■'} {o.name}</td><td className="text-right text-muted">{o.w}W {o.d}D {o.l}L</td></tr>)}
+            </tbody></table>
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}
+
+/** Your rating over time, with 1000 and 1500 as reference lines. */
+function GoalChart({ points }: { points: { at: string; rating: number }[] }) {
+  const [ref, width] = useWidth<HTMLDivElement>()
+  const H = 150, L = 40, R = 10, T = 10, B = 18
+  const vals = points.map((p) => p.rating)
+  const lo = Math.floor((Math.min(...vals, 1000) - 50) / 100) * 100, hi = Math.ceil((Math.max(...vals, 1000) + 50) / 100) * 100
+  const pw = Math.max(1, width - L - R), ph = H - T - B
+  const x = (i: number) => L + (points.length === 1 ? pw / 2 : (i / (points.length - 1)) * pw)
+  const y = (v: number) => T + (1 - (v - lo) / (hi - lo)) * ph
+  const ticks = Array.from({ length: (hi - lo) / 100 + 1 }, (_, i) => lo + i * 100)
+  return (
+    <div ref={ref}>
+      {width > 0 && (
+        <svg width={width} height={H} role="img" aria-label={`chess.com rating over ${points.length} games, from ${vals[0]} to ${vals.at(-1)}`}>
+          {ticks.map((t) => <g key={t}><line x1={L} x2={width - R} y1={y(t)} y2={y(t)} stroke={t === 1000 || t === 1500 ? 'var(--good)' : 'var(--line)'} strokeDasharray={t === 1000 || t === 1500 ? '4 4' : undefined} />
+            <text x={L - 6} y={y(t)} dy="0.32em" textAnchor="end" fontSize="10" fill="var(--faint)">{t}</text></g>)}
+          <polyline fill="none" stroke="var(--accent)" strokeWidth={2} points={vals.map((v, i) => `${x(i)},${y(v)}`).join(' ')} />
+          <text x={L} y={H - 4} fontSize="10" fill="var(--faint)">{new Date(points[0].at).toLocaleDateString()}</text>
+          <text x={width - R} y={H - 4} textAnchor="end" fontSize="10" fill="var(--faint)">{new Date(points.at(-1)!.at).toLocaleDateString()}</text>
+        </svg>
+      )}
     </div>
   )
 }

@@ -83,7 +83,7 @@ export function reviewFacts(game: GameRecord, positions: (PositionEval | null)[]
       hypotheticalBetterLine: { line: written(lesson.better), materialForYou: lesson.better.material } }
   })
   const label = (i: number | null) => mistakes[chosen.findIndex((m) => m.i === i)]?.move ?? null
-  return { youPlay: game.color, level: game.level, result: game.result?.winner === null ? 'draw' : game.result?.winner === game.color ? 'you won' : 'you lost', how: game.result?.reason,
+  return { youPlay: game.color, ...(game.source ? { playedOn: game.source, opponentRating: game.opponent?.rating ?? null } : { level: game.level }), result: game.result?.winner === null ? 'draw' : game.result?.winner === game.color ? 'you won' : 'you lost', how: game.result?.reason,
     score: g.history().map((s, i) => (i % 2 === 0 ? `${i / 2 + 1}.${s}` : s)).join(' '), evaluationMeaning: 'in pawns from your side; positive is good for you',
     mistakesFound: all.length, mistakes, focus: label(focus) }
 }

@@ -4,6 +4,7 @@ import type { GameRecord } from '@shared/game'
 import { engineMachine, type SearchResult } from '../machines/engine'
 import { replayMoves } from '../machines/vsComputer'
 import { db } from '../core/store'
+import { drillsForGame } from './drills'
 import { ANALYSIS_MS, type PositionEval } from './mistakes'
 
 /** Analyse every position once. Resolves null when aborted (nothing is cached then). */
@@ -32,6 +33,7 @@ export async function analyseGame(game: GameRecord, signal: AbortSignal, onProgr
       onProgress?.([...out])
     }
     await db.analysis.put({ gameId: game.gameId, movetime: ANALYSIS_MS, positions: out })
+    await drillsForGame(game, out)
     return out
   } finally { a.stop() }
 }

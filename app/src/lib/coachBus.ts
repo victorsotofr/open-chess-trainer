@@ -11,3 +11,9 @@ export const reviewWithCoach = (gameId: string) => set({ gameId, ply: null, ques
 export const explainWithCoach = (gameId: string, ply: number, move: string) => set({ gameId, ply, question: `Why was ${move} a mistake, and what should I have seen?` })
 export const doneCoachRequest = () => set(null)
 export const useCoachRequest = () => useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l) }, () => current)
+
+/** Whether the coach drawer is open (the button lives in the top bar, the drawer in the shell). */
+let opened = false
+const openListeners = new Set<() => void>()
+export const setCoachOpen = (v: boolean) => { opened = v; openListeners.forEach((l) => l()) }
+export const useCoachOpen = () => useSyncExternalStore((l) => { openListeners.add(l); return () => openListeners.delete(l) }, () => opened)

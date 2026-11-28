@@ -5,6 +5,7 @@
  */
 import { Hono, type Context } from 'hono'
 import { isGameRecord } from '../../shared/game'
+import { isDrillRecord } from '../../shared/drills'
 import { isPuzzleId } from '../../shared/progress'
 import { FEEDBACK_STATUS, isFeedbackStatus, validateFeedback, type FeedbackInput, type FeedbackItem } from '../../shared/feedback'
 import { createHash, timingSafeEqual } from 'node:crypto'
@@ -86,6 +87,7 @@ export function createApp({ config, db, resolveUser, authHandler, gh, log = cons
   app.use('/api/sessions/*', guard)
   app.use('/api/profile', guard)
   app.use('/api/games', guard)
+  app.use('/api/drills', guard)
   app.use('/api/coach', guard)
 
   app.get('/api/coach', (c) => c.json(config.ai ? { enabled: true, model: config.ai.model, provider: new URL(config.ai.baseUrl).host } : { enabled: false }))
@@ -188,6 +190,25 @@ export function createApp({ config, db, resolveUser, authHandler, gh, log = cons
     const since = c.req.query('since') ?? ''
     const rows = db.prepare('SELECT server_ts, payload FROM games WHERE user_id = ? AND server_ts > ? ORDER BY server_ts LIMIT 500').all(c.get('user').id, since) as { server_ts: string; payload: string }[]
     return c.json({ games: rows.map((r) => JSON.parse(r.payload)), cursor: rows.length ? rows[rows.length - 1].server_ts : since, more: rows.length === 500 })
+  })
+
+  /** Your game mistakes as drills: upsert, newest updatedAt wins (idempotent). */
+  app.post('/api/drills', async (c) => {
+    const body = await c.req.json().catch(() => null) as { drills?: unknown[] } | null
+    if (!body || !Array.isArray(body.drills) || body.drills.length > 500) return c.json({ error: 'expected {drills: DrillRecord[]} (max 500)' }, 400)
+    if (!body.drills.every(isDrillRecord)) return c.json({ error: 'malformed drill' }, 400)
+    const uid = c.get('user').id
+    const ts = new Date().toISOString()
+    const up = db.prepare(`INSERT INTO drills (user_id, drill_id, updated_at, server_ts, payload) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(user_id, drill_id) DO UPDATE SET updated_at = excluded.updated_at, server_ts = excluded.server_ts, payload = excluded.payload
+      WHERE excluded.updated_at > drills.updated_at`)
+    db.transaction(() => { for (const d of body.drills as { drillId: string; updatedAt: string }[]) up.run(uid, d.drillId, d.updatedAt, ts, JSON.stringify(d)) })()
+    return c.json({ acked: (body.drills as { drillId: string }[]).map((d) => d.drillId) })
+  })
+  app.get('/api/drills', (c) => {
+    const since = c.req.query('since') ?? ''
+    const rows = db.prepare('SELECT server_ts, payload FROM drills WHERE user_id = ? AND server_ts > ? ORDER BY server_ts LIMIT 1000').all(c.get('user').id, since) as { server_ts: string; payload: string }[]
+    return c.json({ drills: rows.map((r) => JSON.parse(r.payload)), cursor: rows.length ? rows[rows.length - 1].server_ts : since, more: rows.length === 1000 })
   })
 
   app.put('/api/profile', async (c) => {

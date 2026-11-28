@@ -8,7 +8,8 @@ import Board from '../components/Board'
 import { PageHeader, SectionLabel } from '../components/common'
 import { useConfirm } from '../components/Confirm'
 import { LEVELS, START_FEN, sideToMove, vsComputer } from '../machines/vsComputer'
-import { abandonGame, activeGame, deleteGame, listGames, saveGame, useLive } from '../core/store'
+import { abandonGame, activeGame, deleteGame, getGame, listGames, saveGame, useLive } from '../core/store'
+import { guessUsername, importPgn } from '../lib/importPgn'
 import { play as playSound } from '../lib/sound'
 import { material } from '../lib/material'
 import { pieceImage } from '../lib/pieceImages'
@@ -17,9 +18,10 @@ import { TIME_CONTROLS, tcLabel, type GameRecord, type TimeControl } from '@shar
 import { playRating, recordByLevel } from '@shared/rating'
 import { levelElo, suggestLevel } from '../lib/coach'
 import { reviewWithCoach } from '../lib/coachBus'
+import { createJudge, type Judge } from '../lib/judge'
 import { useAi } from '../lib/useAi'
 
-type StartArgs = [color: 'white' | 'black', level: number, tc: TimeControl | null]
+type StartArgs = [color: 'white' | 'black', level: number, tc: TimeControl | null, coached: boolean]
 
 export default function Play() {
   // the current game (if any) is loaded once; a finished game stays on screen until "New game".
@@ -60,7 +62,7 @@ function Game({ restore, autostart, onNew, onMenu }: { restore: GameRecord | nul
   const c = useSelector(game, (s) => s.context)
   const [promo, setPromo] = useState<{ from: string; to: string } | null>(null)
   const inSetup = value === '"setup"'
-  useEffect(() => { if (autostart && inSetup) { const [color, level, tc] = autostart; game.send({ type: 'START', color, level, tc }) } }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (autostart && inSetup) { const [color, level, tc, coached] = autostart; game.send({ type: 'START', color, level, tc, coached }) } }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const over = value === '"over"'
   const thinking = value.includes('thinking')
   const yourTurn = value.includes('yourTurn')
@@ -84,11 +86,13 @@ function Game({ restore, autostart, onNew, onMenu }: { restore: GameRecord | nul
     addEventListener('keydown', h); return () => removeEventListener('keydown', h)
   }, [yourTurn, game])
 
+  const warn = useCoachWatch(c)
+  const [kept, setKept] = useState<number | null>(null)
   const listRef = useRef<HTMLOListElement>(null)
   useEffect(() => { listRef.current?.scrollTo({ top: listRef.current.scrollHeight }) }, [sans.length])
 
   if (inSetup && autostart) return null
-  if (inSetup) return <Setup onStart={(color, level, tc) => game.send({ type: 'START', color, level, tc })} />
+  if (inSetup) return <Setup onStart={(color, level, tc, coached) => game.send({ type: 'START', color, level, tc, coached })} />
 
   function onMove(from: string, to: string) {
     const p = new Chess(c.fen).get(from as never)
@@ -135,7 +139,7 @@ function Game({ restore, autostart, onNew, onMenu }: { restore: GameRecord | nul
       </div>
       <aside className="flex min-h-0 flex-col gap-2 border-t border-line p-3 md:gap-3 md:border-l md:border-t-0 md:p-5">
         <div className="flex items-start justify-between gap-3">
-          <div className="label">vs Stockfish · level {level.n} {level.label} ({level.elo}) · {tcLabel(c.tc)} · you play {c.color}</div>
+          <div className="label">{c.coached ? 'coach mode · ' : ''}vs Stockfish · level {level.n} {level.label} ({level.elo}) · {tcLabel(c.tc)} · you play {c.color}</div>
           {!over && <button className="btn btn-ghost !px-2 !py-1 shrink-0" onClick={onMenu} title="Leave this game paused; resume it from the Play menu">← Menu</button>}
         </div>
         {row(opp, 'Stockfish')}
@@ -143,6 +147,15 @@ function Game({ restore, autostart, onNew, onMenu }: { restore: GameRecord | nul
           <span className="text-accent">&gt;</span>{status}
         </div>
         {row(c.color, 'You')}
+        {c.coached && !over && warn && kept !== warn.ply && c.moves.length <= warn.ply + 2 && (
+          <div className="border border-bad p-2 text-[12px]" role="alert">
+            <div><span className="text-bad">[coach]</span> {warn.san} loses about {(warn.drop / 100).toFixed(1)} pawns. Look for what your opponent can take or threaten.</div>
+            <div className="mt-2 flex gap-2">
+              <button className="btn btn-primary !py-1 !text-[11px]" onClick={() => { game.send({ type: 'TAKEBACK' }); setKept(warn.ply) }}>↶ Take it back</button>
+              <button className="btn !py-1 !text-[11px]" onClick={() => setKept(warn.ply)}>Keep playing</button>
+            </div>
+          </div>
+        )}
         {!over ? (
           <div className="flex flex-wrap gap-2">
             <button className="btn" disabled={!yourTurn} onClick={() => game.send({ type: 'HINT' })}>Hint <kbd className="hidden text-[10px] opacity-60 md:inline">H</kbd></button>
@@ -171,24 +184,53 @@ function Game({ restore, autostart, onNew, onMenu }: { restore: GameRecord | nul
   )
 }
 
-function Setup({ onStart, active, onResume }: { onStart: (color: 'white' | 'black', level: number, tc: TimeControl | null) => void; active?: GameRecord; onResume?: () => void }) {
+/** Coach mode: evaluate each of your moves (before and after) and report one that drops 1.5 pawns or more. */
+function useCoachWatch(c: { coached: boolean; moves: string[]; initialFen: string; color: 'white' | 'black' }) {
+  const judge = useRef<Judge | null>(null)
+  const seen = useRef(c.moves.length)
+  const [warn, setWarn] = useState<{ ply: number; san: string; drop: number } | null>(null)
+  useEffect(() => { if (!c.coached) return; judge.current = createJudge(); return () => { judge.current?.stop(); judge.current = null } }, [c.coached])
+  useEffect(() => {
+    const from = seen.current
+    seen.current = c.moves.length
+    if (!c.coached || !judge.current || c.moves.length <= from) return
+    const g = new Chess(c.initialFen)
+    c.moves.slice(0, from).forEach((u) => g.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }))
+    for (let i = from; i < c.moves.length; i++) {
+      const before = g.fen()
+      const mine = sideToMove(before) === c.color
+      const u = c.moves[i]
+      const m = g.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] })
+      if (!mine || g.isGameOver()) continue
+      const after = g.fen(), ply = i, j = judge.current
+      void Promise.all([j.evaluate(before, 400), j.evaluate(after, 400)]).then(([a, b]) => {
+        const drop = a.cp - -b.cp
+        if (drop >= 150 && a.cp > -500) setWarn({ ply, san: m.san, drop })
+      }).catch(() => {})
+    }
+  }, [c.moves, c.coached, c.initialFen, c.color])
+  return warn
+}
+
+function Setup({ onStart, active, onResume }: { onStart: (...args: StartArgs) => void; active?: GameRecord; onResume?: () => void }) {
   const games = useLive(() => listGames(), [], [] as GameRecord[])
   const rating = playRating(games, levelElo, START_FEN)
   const rec = recordByLevel(games, START_FEN)
   const lastLevel = games.find((g) => g.status !== 'active')?.level
   const [color, setColor] = useState<'white' | 'black' | 'random'>('white')
   const [level, setLevel] = useState(3)
+  const [coached, setCoached] = useState(() => { try { return localStorage.getItem('play.coach') === '1' } catch { return false } })
   const [tcId, setTcId] = useState(() => { try { return localStorage.getItem('play.tc') ?? '10+0' } catch { return '10+0' } })
   const asked = useSearch({ from: '/play' }).level // a level picked in the coach
   useEffect(() => { if (asked) setLevel(asked); else if (lastLevel) setLevel(lastLevel) }, [asked, lastLevel])
   const suggested = suggestLevel(games)
   const tc = TIME_CONTROLS.find((t) => t.id === tcId) ?? TIME_CONTROLS[4]
   useEffect(() => {
-    const h = (e: KeyboardEvent) => { if (e.key === 'Enter' && (e.target as HTMLElement)?.tagName !== 'BUTTON') if (onResume) onResume(); else onStart(color === 'random' ? (Math.random() < 0.5 ? 'white' : 'black') : color, level, tc.tc) }
+    const h = (e: KeyboardEvent) => { if (e.key === 'Enter' && (e.target as HTMLElement)?.tagName !== 'BUTTON') if (onResume) onResume(); else onStart(color === 'random' ? (Math.random() < 0.5 ? 'white' : 'black') : color, level, tc.tc, coached) }
     addEventListener('keydown', h); return () => removeEventListener('keydown', h)
-  }, [color, level, tc, onStart, onResume])
+  }, [color, level, tc, coached, onStart, onResume])
 
-  const start = () => onStart(color === 'random' ? (Math.random() < 0.5 ? 'white' : 'black') : color, level, tc.tc)
+  const start = () => onStart(color === 'random' ? (Math.random() < 0.5 ? 'white' : 'black') : color, level, tc.tc, coached)
   const lv = LEVELS.find((l) => l.n === level)!
   return (
     <div className={`mx-auto grid w-full max-w-6xl gap-x-6 px-4 py-6 pb-28 md:h-[calc(100dvh-var(--topbar))] md:grid-cols-[1fr_320px] ${active ? 'md:grid-rows-[auto_auto_minmax(0,1fr)]' : 'md:grid-rows-[auto_minmax(0,1fr)]'} md:pb-5`}>
@@ -235,9 +277,13 @@ function Setup({ onStart, active, onResume }: { onStart: (color: 'white' | 'blac
             <span className="text-accent">&gt;</span> Suggested: <button className="underline decoration-dashed underline-offset-4 hover:text-ink" onClick={() => setLevel(suggested.level)}>level {suggested.level} {LEVELS[suggested.level - 1].label}</button> · {suggested.reason}
           </p>
         </div>
+        <label className="flex items-start gap-2 text-[12px]">
+          <input type="checkbox" className="mt-0.5" checked={coached} onChange={(e) => { setCoached(e.target.checked); try { localStorage.setItem('play.coach', e.target.checked ? '1' : '0') } catch { /* in-memory only */ } }} />
+          <span><b>Coach mode</b>: after each move, Stockfish warns you if it loses material and lets you take it back. Practice only: not counted in your rating.</span>
+        </label>
         <div className="fixed inset-x-0 bottom-[56px] z-10 border-t border-line bg-bg p-3 md:static md:border-0 md:bg-transparent md:p-0">
           <button className="btn btn-primary w-full justify-center py-4 text-[14px]" onClick={start}>
-            Start game · {tc.label} · {color} · level {lv.n} {lv.label} <kbd className="text-[10px] opacity-60">↵</kbd>
+            Start {coached ? 'coached ' : ''}game · {tc.label} · {color} · level {lv.n} {lv.label} <kbd className="text-[10px] opacity-60">↵</kbd>
           </button>
         </div>
       </div>
@@ -249,8 +295,33 @@ function Setup({ onStart, active, onResume }: { onStart: (color: 'white' | 'blac
             <span className="text-[11px] text-muted">{rating.games} rated game{rating.games === 1 ? '' : 's'} · chart in Stats</span>
           </div>
         </Link>
+        <ImportGames />
         <History games={games} />
       </div>
+    </div>
+  )
+}
+
+/** Load a PGN exported from chess.com. Safe to repeat: the same game keeps the same id. */
+function ImportGames() {
+  const [note, setNote] = useState('')
+  async function load(file: File) {
+    try {
+      const text = await file.text()
+      const username = guessUsername(text) ?? window.prompt('Which username is yours in this file?')
+      if (!username) return
+      const { games, skipped } = importPgn(text, username)
+      const fresh = (await Promise.all(games.map(async (g) => ((await getGame(g.gameId)) ? null : g)))).filter((g) => g !== null)
+      for (const g of fresh) await saveGame(g)
+      setNote(`${fresh.length} new game${fresh.length === 1 ? '' : 's'} for ${username}${games.length > fresh.length ? `, ${games.length - fresh.length} already here` : ''}${skipped ? `, ${skipped} skipped` : ''}.`)
+    } catch (e) { setNote(`Could not read that file: ${e instanceof Error ? e.message : e}`) }
+  }
+  return (
+    <div>
+      <label className="btn w-full cursor-pointer justify-center">Import chess.com games (.pgn)
+        <input type="file" accept=".pgn,application/x-chess-pgn" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void load(f) }} />
+      </label>
+      {note && <p className="mt-1 text-[11px] text-info" role="status">[i] {note}</p>}
     </div>
   )
 }
@@ -271,7 +342,7 @@ function History({ games }: { games: GameRecord[] }) {
                   onClick={async () => { if (await ask({ title: 'Delete this game?', body: 'It is removed from your history and rating on all your devices.', confirm: 'Delete', danger: true })) await deleteGame(g) }}>×</button>
                 <Link to="/play/$gameId" params={{ gameId: g.gameId }} className="flex items-center justify-between gap-2 border border-line px-3 py-2 text-[12px] hover:border-ink">
                   <span className={`w-10 font-semibold uppercase ${res === 'win' ? 'text-good' : res === 'loss' ? 'text-bad' : 'text-muted'}`}>{res}</span>
-                  <span className="flex-1 truncate text-muted">L{g.level} · {tcLabel(g.timeControl)} · {g.color === 'white' ? '□' : '■'} · {g.result?.reason}</span>
+                  <span className="flex-1 truncate text-muted">{g.source ? `vs ${g.opponent?.name} (${g.opponent?.rating ?? '?'})` : `L${g.level}`} · {tcLabel(g.timeControl)} · {g.color === 'white' ? '□' : '■'} · {g.result?.reason}</span>
                   <span className="text-faint">{new Date(g.endedAt ?? g.updatedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span>
                 </Link>
               </li>

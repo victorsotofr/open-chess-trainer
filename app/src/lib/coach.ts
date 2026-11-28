@@ -11,6 +11,7 @@ import { LEVELS, START_FEN } from '../machines/vsComputer'
 import { explainMistake } from './explain'
 import { findMistakes, type PositionEval } from './mistakes'
 import { motifOf, THEMES, type Motif } from './motifs'
+import { chesscomStats, isBot, speedOf } from './importPgn'
 
 /** The course's chapters (pipeline/curriculum.yaml). */
 export const CHAPTER_THEMES: Record<number, string> = {
@@ -90,10 +91,13 @@ export function snapshot(o: { games: GameRecord[]; findings: Finding[]; exercise
       meaning: 'estimate from games against the computer; NOT a chess.com, Lichess or FIDE rating' },
     levels: LEVELS.map((l) => ({ level: l.n, label: l.label, roughElo: l.elo, record: recordByLevel(o.games, START_FEN).get(l.n) ?? null })),
     suggested,
+    chesscom: chesscomStats(o.games).map(({ at, ...s }) => ({ ...s, ratingAsOf: at.slice(0, 10) })),
     chaptersNeedingWork: weakChapters(o.findings, o.exercises, o.progress, o.today).slice(0, 6).map((c) => ({ chapter: c.chapter, name: c.name, mistakesInGames: c.inGames, gamesWithSuchMistakes: c.gamesWithIt, due: c.due, tried: c.tried, total: c.total, firstTry: c.firstTry })),
     recentGames: recentGames(o.games, 5).map((g) => {
       const mine = o.findings.filter((f) => f.gameId === g.gameId)
-      return { date: when(g).slice(0, 10), level: g.level, colour: g.color, result: g.result?.winner === null ? 'draw' : g.result?.winner === g.color ? 'win' : 'loss',
+      // opponents' usernames are other people's data: only their rating is sent
+      const against = g.source ? { playedOn: g.source, speed: speedOf(g), opponentRating: g.opponent?.rating ?? null, opponentIsBot: isBot(g) } : { level: g.level }
+      return { date: when(g).slice(0, 10), ...against, colour: g.color, result: g.result?.winner === null ? 'draw' : g.result?.winner === g.color ? 'win' : 'loss',
         how: g.result?.reason, moves: Math.ceil(g.moves.length / 2),
         mistakesFound: mine.length, mistakesWithoutChapter: mine.filter((f) => !f.motif).length, // the list below holds the 6 costliest
         mistakes: [...mine].sort((a, b) => b.lost - a.lost).slice(0, 6).map((f) => ({ move: `${f.move}${f.san}`, engineBest: f.best, pawnsLost: f.lost, fact: f.why,
