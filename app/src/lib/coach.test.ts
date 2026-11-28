@@ -54,6 +54,7 @@ describe('imported games', () => {
 })
 
 describe('parseReply', () => {
+  it('knows the drills button', () => expect(parseReply('Do [[drills]] first', ['drills'])).toEqual([{ text: 'Do ' }, { action: 'drills' }, { text: ' first' }]))
   it('turns only offered tokens into buttons', () => {
     expect(parseReply('Do [[practise:3]] then [[practise:9]].', ['practise:3'])).toEqual([{ text: 'Do ' }, { action: 'practise', n: 3 }, { text: ' then [[practise:9]].' }])
   })

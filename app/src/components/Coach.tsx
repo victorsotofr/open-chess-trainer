@@ -123,8 +123,10 @@ function Drawer({ onClose }: { onClose: () => void }) {
     if (!q || busy || !chat) return
     const facts = snapshot({ games: coach.games, findings: coach.findings, exercises: coach.exercises, progress: app.progress, today: app.today,
       streak: app.streak, dailyGoal: app.profile.dailyGoal, openChapters: coach.openChapters })
-    const extra = { drills: { dueToday: drills.filter((d) => isDrillDue(d, app.today)).length, total: drills.length, mastered: drills.filter((d) => d.box === 0).length },
-      blundersPerGame: blunderTrend(blunderHistory(coach.games, analyses)), actionsHelp: 'there is no token for drills; mention the Drills page in words' }
+    const finished = coach.games.filter((g) => (g.status === 'finished' || g.status === 'abandoned') && g.moves.length >= 8)
+    const analysedIds = new Set(analyses.filter((a) => { const g = finished.find((x) => x.gameId === a.gameId); return g && isCurrent(a, g) }).map((a) => a.gameId))
+    const extra = { drills: { dueToday: drills.filter((d) => isDrillDue(d, app.today)).length, total: drills.length, mastered: drills.filter((d) => d.box === 0).length,
+      gamesNotYetAnalysed: finished.filter((g) => !analysedIds.has(g.gameId)).length }, blundersPerGame: blunderTrend(blunderHistory(coach.games, analyses)) }
     const sentFacts = ready ? { ...facts, ...extra, gameOnScreen: reviewFacts(game, analysis.positions, ply) } : { ...facts, ...extra }
     const history = [...chat, { role: 'user' as const, content: q }]
     setChat(history); setInput(''); setError(''); setBusy(true); setLive(null)
@@ -219,6 +221,7 @@ function Answer({ text, actions, onGo }: { text: string; actions: string[]; onGo
   return (
     <div className="whitespace-pre-wrap font-sans text-[13px] leading-relaxed">
       {parseReply(text, actions).map((p, k) => 'text' in p ? <span key={k}>{p.text}</span>
+        : p.action === 'drills' ? <Link key={k} to="/drills" onClick={onGo} className="btn !px-2 !py-1 !text-[11px] font-mono">▸ drills</Link>
         : p.action === 'practise' ? <Practise key={k} chapter={p.n} onGo={onGo} />
         : <Link key={k} to="/play" search={{ level: p.n }} onClick={onGo} className="btn !px-2 !py-1 !text-[11px] font-mono">▸ play level {p.n}</Link>)}
     </div>

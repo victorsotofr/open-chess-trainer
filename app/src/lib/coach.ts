@@ -92,7 +92,7 @@ export function snapshot(o: { games: GameRecord[]; findings: Finding[]; exercise
     levels: LEVELS.map((l) => ({ level: l.n, label: l.label, roughElo: l.elo, record: recordByLevel(o.games, START_FEN).get(l.n) ?? null })),
     suggested,
     chesscom: chesscomStats(o.games).map(({ at, ...s }) => ({ ...s, ratingAsOf: at.slice(0, 10) })),
-    chaptersNeedingWork: weakChapters(o.findings, o.exercises, o.progress, o.today).slice(0, 6).map((c) => ({ chapter: c.chapter, name: c.name, mistakesInGames: c.inGames, gamesWithSuchMistakes: c.gamesWithIt, due: c.due, tried: c.tried, total: c.total, firstTry: c.firstTry })),
+    chaptersNeedingWork: weakChapters(o.findings, o.exercises, o.progress, o.today).slice(0, 6).map((c) => ({ chapter: c.chapter, name: c.name, open: o.openChapters.includes(c.chapter), mistakesInGames: c.inGames, gamesWithSuchMistakes: c.gamesWithIt, due: c.due, tried: c.tried, total: c.total, firstTry: c.firstTry })),
     recentGames: recentGames(o.games, 5).map((g) => {
       const mine = o.findings.filter((f) => f.gameId === g.gameId)
       // opponents' usernames are other people's data: only their rating is sent
@@ -106,20 +106,21 @@ export function snapshot(o: { games: GameRecord[]; findings: Finding[]; exercise
     puzzles: { solved: done.length, total: o.exercises.length, firstTryPercent: done.length ? Math.round((100 * done.filter((p) => p.firstTry).length) / done.length) : null,
       dueToday: done.filter((p) => isDue(p, o.today)).length, dayStreak: o.streak, dailyGoal: o.dailyGoal },
     chapterThemes: Object.fromEntries(o.openChapters.map((n) => [n, CHAPTER_THEMES[n]])),
-    actions: [...o.openChapters.map((n) => `practise:${n}`), ...LEVELS.map((l) => `play:${l.n}`)],
+    actions: [...o.openChapters.map((n) => `practise:${n}`), ...LEVELS.map((l) => `play:${l.n}`), 'drills'],
   }
 }
 export type Snapshot = ReturnType<typeof snapshot>
 
-export type Part = { text: string } | { action: 'practise' | 'play'; n: number }
+export type Part = { text: string } | { action: 'practise' | 'play'; n: number } | { action: 'drills' }
 
 /** Split an AI reply into text and buttons. Only tokens the app offered become buttons. */
 export function parseReply(reply: string, allowed: string[]): Part[] {
   const out: Part[] = []
   let last = 0
-  for (const m of reply.matchAll(/\[\[(practise|play):(\d+)\]\]/g)) {
-    if (!allowed.includes(`${m[1]}:${m[2]}`)) continue
-    out.push({ text: reply.slice(last, m.index) }, { action: m[1] as 'practise' | 'play', n: Number(m[2]) })
+  for (const m of reply.matchAll(/\[\[(?:(practise|play):(\d+)|(drills))\]\]/g)) {
+    const name = m[3] ?? `${m[1]}:${m[2]}`
+    if (!allowed.includes(name)) continue
+    out.push({ text: reply.slice(last, m.index) }, m[3] ? { action: 'drills' } : { action: m[1] as 'practise' | 'play', n: Number(m[2]) })
     last = m.index + m[0].length
   }
   out.push({ text: reply.slice(last) })

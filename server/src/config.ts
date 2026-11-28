@@ -27,10 +27,12 @@ function aiConfig(env: Record<string, string | undefined>): AiConfig | undefined
   if (url) {
     if (!/^https?:\/\//.test(url)) throw new ConfigError('AI_BASE_URL must start with http:// or https://.')
     if (!env.AI_API_KEY || !env.AI_MODEL) throw new ConfigError('AI_BASE_URL needs its own AI_API_KEY and AI_MODEL.')
-    return { baseUrl: url, apiKey: env.AI_API_KEY, model: env.AI_MODEL }
+    return { baseUrl: url, apiKey: env.AI_API_KEY, model: env.AI_MODEL, reasoningEffort: env.AI_REASONING_EFFORT || undefined }
   }
   if (env.AI_API_KEY) throw new ConfigError('AI_API_KEY needs AI_BASE_URL (for Mistral, set MISTRAL_API_KEY instead).')
-  return env.MISTRAL_API_KEY ? { baseUrl: MISTRAL.baseUrl, apiKey: env.MISTRAL_API_KEY, model: env.AI_MODEL || MISTRAL.model } : undefined
+  // Mistral's reasoning models think about 4x less with "low"; AI_REASONING_EFFORT=default sends nothing
+  const effort = env.AI_REASONING_EFFORT === 'default' ? undefined : env.AI_REASONING_EFFORT || 'low'
+  return env.MISTRAL_API_KEY ? { baseUrl: MISTRAL.baseUrl, apiKey: env.MISTRAL_API_KEY, model: env.AI_MODEL || MISTRAL.model, reasoningEffort: effort } : undefined
 }
 
 function optional(env: Record<string, string | undefined>): Pick<Config, 'adminToken' | 'github' | 'ai'> {

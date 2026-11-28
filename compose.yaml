@@ -24,6 +24,7 @@ services:
       AI_BASE_URL: ${AI_BASE_URL:-}                     # other OpenAI-compatible provider: set all three
       AI_API_KEY: ${AI_API_KEY:-}
       AI_MODEL: ${AI_MODEL:-}
+      AI_REASONING_EFFORT: ${AI_REASONING_EFFORT:-}     # Mistral: low by default (fast); medium, high, or "default" to send nothing
     volumes:
       - db:/data/db                 # named volume (chess-puzzles_db): writable by the app user, survives rebuilds
     restart: unless-stopped

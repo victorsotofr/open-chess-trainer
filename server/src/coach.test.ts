@@ -18,7 +18,7 @@ const post = (b: unknown) => ({ method: 'POST', body: typeof b === 'string' ? b 
 describe('AI config', () => {
   const env = { AUTH_MODE: 'local' }
   it('is off without a key', () => expect(loadConfig(env).ai).toBeUndefined())
-  it('uses Mistral by default', () => expect(loadConfig({ ...env, MISTRAL_API_KEY: 'k' }).ai).toEqual({ baseUrl: 'https://api.mistral.ai/v1', apiKey: 'k', model: 'mistral-large-latest' }))
+  it('uses Mistral by default', () => expect(loadConfig({ ...env, MISTRAL_API_KEY: 'k' }).ai).toEqual({ baseUrl: 'https://api.mistral.ai/v1', apiKey: 'k', model: 'mistral-large-latest', reasoningEffort: 'low' }))
   it('never sends the Mistral key to another URL', () => expect(() => loadConfig({ ...env, MISTRAL_API_KEY: 'k', AI_BASE_URL: 'https://other.example/v1' })).toThrow(ConfigError))
 })
 
