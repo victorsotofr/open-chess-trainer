@@ -49,7 +49,7 @@ Links playing and learning. **Code computes the facts; the AI only explains them
 - game review: step through the engine's line after your move, and its better line, on the board;
 - "Practise" on mistakes whose theme the board proves (hung piece, ignored threat, forks, mates, discovered checks). Many quiet mistakes get no theme.
 
-**With a key:** "Review with coach", "why?" on a mistake, a weekly programme and chat, streamed with the model's reasoning. Set `MISTRAL_API_KEY`, or `AI_BASE_URL` + `AI_API_KEY` + `AI_MODEL` for another OpenAI-compatible provider, then rebuild. AI buttons are hidden when no key is set.
+**With a key:** the Coach panel (top bar, or press C) docks beside the page on wide screens, suggests questions for the page you are on, and turns moves from your game into links that jump the board. "Review with coach" and "why?" on a mistake, streamed with the model's reasoning. Set `MISTRAL_API_KEY`, or `AI_BASE_URL` + `AI_API_KEY` + `AI_MODEL` for another OpenAI-compatible provider, then rebuild. AI buttons are hidden when no key is set.
 
 - **Sent to the provider:** your statistics, your game moves and positions, and your chat. Not your name or email.
 - **Cost and access:** the server's key pays for every user's questions. They are limited per user (10 a minute, 100 a day); with Google sign-in, set `ALLOWED_EMAILS`. Guests who are not signed in cannot use the AI.

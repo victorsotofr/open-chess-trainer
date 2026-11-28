@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useApp } from './data'
 import { updateProfile, useLive } from '../core/store'
 import { FeedbackButton } from '../components/Feedback'
-import Coach, { CoachButton } from '../components/Coach'
+import Coach, { CoachButton, useCoachDocked } from '../components/Coach'
 import { listDrills } from '../core/store'
 import { isDrillDue } from '@shared/drills'
 
@@ -22,6 +22,7 @@ export default function Shell() {
   const active = (to: string) => path === to || path.startsWith(to + '/') || (to === '/learn' && path === '/session') || (to === '/review' && path === '/drills')
   const drillsDue = useLive(async () => (await listDrills()).filter((d) => isDrillDue(d, app.today)).length, [app.today], 0)
   const reviewCount = app.due.length + drillsDue
+  const docked = useCoachDocked()
 
   const navItems = NAV.map((n) => (
     <Link key={n.to} to={n.to} className={`flex h-full items-center whitespace-nowrap border-b-2 px-2.5 text-[12px] uppercase tracking-[.1em] ${active(n.to) ? 'border-accent text-ink' : 'border-transparent text-muted hover:text-ink'}`}>
@@ -52,7 +53,7 @@ export default function Shell() {
       </header>
       <AchievementToast />
       <Coach />
-      <main className="flex min-h-0 flex-1 flex-col pb-[56px] md:pb-0"><Outlet /></main>
+      <main className={`flex min-h-0 flex-1 flex-col pb-[56px] md:pb-0 ${docked ? 'lg:mr-[400px]' : ''}`}><Outlet /></main>
       <nav className="fixed inset-x-0 bottom-0 z-20 flex h-[56px] items-stretch justify-around border-t border-line bg-bg md:hidden" aria-label="Main mobile">{navItems}</nav>
     </div>
   )

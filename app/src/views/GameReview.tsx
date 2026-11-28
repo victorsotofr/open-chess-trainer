@@ -16,7 +16,7 @@ import { analyseGame } from '../lib/analysis'
 import { motifOf, THEMES } from '../lib/motifs'
 import Practise from '../components/Practise'
 import { lessonAt, written } from '../lib/review'
-import { explainWithCoach, reviewWithCoach } from '../lib/coachBus'
+import { explainWithCoach, onJump, reviewWithCoach, setReviewFocus } from '../lib/coachBus'
 import { useAi } from '../lib/useAi'
 import Drill from '../components/Drill'
 import { recordDrill } from '../lib/drills'
@@ -130,6 +130,10 @@ function Review({ game }: { game: GameRecord }) {
     await saveGame(g)
     nav({ to: '/play' })
   }
+  // your mistake on screen (findMistakes lists only your moves), for the coach's "why was it a mistake?"
+  useEffect(() => { setReviewFocus(issue ? { gameId: game.gameId, ply: issue.i, label: label(issue.i) } : null) })
+  useEffect(() => () => setReviewFocus(null), [])
+  useEffect(() => onJump((id, p) => { if (id === game.gameId) { setGuided(null); go(p) } }), [game.gameId])
   const label = (i: number) => `${Math.floor(i / 2) + 1}${i % 2 ? '...' : '.'}${frames[i + 1].san}`
   const mine = (c?: Classified) => !!c && c.side === game.color
 

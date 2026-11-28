@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { START_FEN, type GameRecord } from '@shared/game'
 import { fold, type AttemptEvent } from '@shared/progress'
-import { parseReply, practiceQueue, readAnswer, snapshot, withoutPartialToken, suggestLevel, weakChapters, type Finding } from './coach'
+import { linkMoves, parseReply, practiceQueue, readAnswer, snapshot, withoutPartialToken, suggestLevel, weakChapters, type Finding } from './coach'
 
 const game = (i: number, level: number, result: 'win' | 'loss'): GameRecord => ({ gameId: `g${i}`, schemaVersion: 2, status: 'finished', color: 'white', level,
   initialFen: START_FEN, timeControl: null, clocks: null, moves: ['e2e4', 'e7e5'], result: { winner: result === 'win' ? 'white' : 'black', reason: 'resignation' },
@@ -76,5 +76,13 @@ describe('streamed answer', () => {
   it('hides a half-arrived button token', () => {
     for (const partial of ['[', '[[', '[[pract', '[[practise:', '[[practise:5', '[[practise:5]']) expect(withoutPartialToken(`Do ${partial}`)).toBe('Do ')
     expect(withoutPartialToken('Do [[practise:5]]')).toBe('Do [[practise:5]]')
+  })
+})
+
+describe('linkMoves', () => {
+  const sans = ['e4', 'e5', 'Qh5', 'Nc6', 'Bc4', 'Nf6', 'Qxf7#']
+  it('links moves really played, not hypothetical ones', () => {
+    expect(linkMoves('After 3...Nf6 4.Qxf7# it was over; 3...g6 held.', sans, START_FEN)).toEqual([
+      { text: 'After ' }, { move: '3...Nf6', ply: 6 }, { text: ' ' }, { move: '4.Qxf7#', ply: 7 }, { text: ' it was over; 3...g6 held.' }])
   })
 })

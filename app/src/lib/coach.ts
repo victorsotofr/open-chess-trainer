@@ -157,3 +157,35 @@ export async function readAnswer(body: ReadableStream<Uint8Array>, onUpdate: (so
 
 /** While streaming, hide a button token that has not finished arriving. */
 export const withoutPartialToken = (text: string) => text.replace(/\[(\[[a-z]*(:\d*)?\]?)?$/, '')
+
+export type TextPart = { text: string } | { move: string; ply: number }
+
+/**
+ * Moves of the game on screen mentioned in a reply ("21.Ng2", "21...Nf3+") become links to that position.
+ * Only moves that were really played at that number become links: hypothetical lines stay text.
+ */
+export function linkMoves(text: string, sans: string[], initialFen: string): TextPart[] {
+  const [, turn, , , , n0] = initialFen.split(' ')
+  const start = Number(n0) || 1, offset = turn === 'b' ? 1 : 0
+  const out: TextPart[] = []
+  let last = 0
+  for (const m of text.matchAll(/\b(\d+)(\.\.\.|…|\.)\s?(O-O-O|O-O|[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN])?[+#]?)/g)) {
+    const i = (Number(m[1]) - start) * 2 + (m[2] === '.' ? 0 : 1) - offset
+    const clean = (s: string) => s.replace(/[+#]/g, '')
+    if (i < 0 || i >= sans.length || clean(sans[i]) !== clean(m[3])) continue
+    out.push({ text: text.slice(last, m.index) }, { move: m[0], ply: i + 1 })
+    last = m.index + m[0].length
+  }
+  out.push({ text: text.slice(last) })
+  return out.filter((p) => !('text' in p) || p.text !== '')
+}
+
+/** Questions worth asking on each page (the selected mistake first on a game review). */
+export function suggestionsFor(page: string, o: { game?: boolean; focus?: string | null; drillsDue?: number }): string[] {
+  if (page === 'game') return [...(o.focus ? [`Why was ${o.focus} a mistake, and what should I have seen?`] : []), 'Review this game with me: the turning points and the one habit to work on.', 'Why did I lose this game?']
+  if (page === 'stats') return ['Am I improving?', 'What is holding my rating back?']
+  if (page === 'play') return ['Which level should I play, and should I use coach mode?', 'How should I use my games to improve?']
+  if (page === 'learn') return ['Which chapter should I study next, and why?']
+  if (page === 'review') return [`${o.drillsDue ? 'Which of my mistakes keep coming back?' : 'How do drills help me improve?'}`, 'What should I do today? I have 20 minutes.']
+  return ['What should I do today? I have 20 minutes.', 'Make me a one-week programme: what to study, what to play, and how I will know it is working.', 'Why do I lose games?']
+}
