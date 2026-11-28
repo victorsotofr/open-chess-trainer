@@ -25,7 +25,11 @@ export const authMachine = setup({
       const { url } = await r.json()
       location.href = url
     }),
-    signOut: fromPromise<void>(async () => { await fetch('/api/auth/sign-out', { method: 'POST', credentials: 'include' }) }),
+    signOut: fromPromise<void>(async () => {
+      // Better Auth answers 415 to a POST without a JSON content type
+      const r = await fetch('/api/auth/sign-out', { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: '{}' })
+      if (!r.ok) throw new Error(`HTTP ${r.status}`)
+    }),
   },
   delays: { RECHECK_DELAY: 30_000 },
   guards: {
