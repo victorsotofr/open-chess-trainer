@@ -5,6 +5,8 @@ import { BookGate, Credit, SectionLabel, Stars } from '../components/common'
 import { startRun } from '../core/store'
 import { completion, stars, MEDALS } from '../lib/gamify'
 import { ExampleStepper, LessonText } from '../components/Lesson'
+import { useCoach } from '../lib/useCoach'
+import { THEMES } from '../lib/motifs'
 
 const STEP: Record<string, string> = { 'Guided practice': '3', 'On your own': '4', 'Recognize it': '5' }
 const STEP_NOTE: Record<string, string> = { 'Recognize it': 'mixed, no theme announced', Boss: 'the finale' }
@@ -18,6 +20,7 @@ function ChapterView() {
   const n = Number(chapter)
   const ch = app.loaded!.book.chapters.find((c) => c.chapter === n)
   const exs = app.byChapter.get(n) ?? []
+  const seen = useCoach().findings.filter((f) => f.motif && THEMES[f.motif.theme].chapter === n)
   if (!ch) return <div className="p-8">Chapter not found. <Link to="/learn" className="underline">Back</Link></div>
 
   async function play(startId?: PuzzleId) {
@@ -53,6 +56,12 @@ function ChapterView() {
 
       <aside className="lg:sticky lg:top-[calc(var(--topbar)+24px)] lg:self-start">
         <button className="btn btn-primary w-full justify-center py-3" onClick={() => play()}>{started ? 'Continue' : 'Start'} chapter</button>
+        {seen.length > 0 && (
+          <div className="panel mt-3 border-accent p-3 text-[12px]">
+            <div className="label mb-1">Seen in your last games · {seen.length}</div>
+            {seen.slice(0, 3).map((f) => <Link key={f.gameId + f.move} to="/play/$gameId" params={{ gameId: f.gameId }} className="block truncate hover:text-accent">{f.move}{f.san} · {f.why}</Link>)}
+          </div>
+        )}
         {(() => {
           const c = completion(exs, app.progress, ch.completeAfter ?? 12)
           return (

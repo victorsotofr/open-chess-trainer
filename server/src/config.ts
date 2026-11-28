@@ -1,4 +1,6 @@
 /** Explicit configuration. Anything ambiguous is a startup error, never a silent fallback. */
+import type { AiConfig } from './coach'
+
 export class ConfigError extends Error {}
 
 export interface Config {
@@ -13,15 +15,31 @@ export interface Config {
   adminToken?: string
   /** optional: mirror each feedback to a GitHub issue */
   github?: { token: string; repo: string }
+  /** optional AI coach; unset = the coach shows computed facts only */
+  ai?: AiConfig
 }
 
-function optional(env: Record<string, string | undefined>): Pick<Config, 'adminToken' | 'github'> {
+const MISTRAL = { baseUrl: 'https://api.mistral.ai/v1', model: 'mistral-large-latest' }
+
+/** Mistral by default; any OpenAI-compatible provider with its own URL, key and model. A key is never sent to a URL it was not set for. */
+function aiConfig(env: Record<string, string | undefined>): AiConfig | undefined {
+  const url = env.AI_BASE_URL?.replace(/\/+$/, '')
+  if (url) {
+    if (!/^https?:\/\//.test(url)) throw new ConfigError('AI_BASE_URL must start with http:// or https://.')
+    if (!env.AI_API_KEY || !env.AI_MODEL) throw new ConfigError('AI_BASE_URL needs its own AI_API_KEY and AI_MODEL.')
+    return { baseUrl: url, apiKey: env.AI_API_KEY, model: env.AI_MODEL }
+  }
+  if (env.AI_API_KEY) throw new ConfigError('AI_API_KEY needs AI_BASE_URL (for Mistral, set MISTRAL_API_KEY instead).')
+  return env.MISTRAL_API_KEY ? { baseUrl: MISTRAL.baseUrl, apiKey: env.MISTRAL_API_KEY, model: env.AI_MODEL || MISTRAL.model } : undefined
+}
+
+function optional(env: Record<string, string | undefined>): Pick<Config, 'adminToken' | 'github' | 'ai'> {
   const adminToken = env.FEEDBACK_ADMIN_TOKEN || undefined
   if (adminToken && adminToken.length < 24) throw new ConfigError('FEEDBACK_ADMIN_TOKEN must be at least 24 characters (openssl rand -hex 24).')
   const token = env.GITHUB_TOKEN, repo = env.GITHUB_REPO
   if (!!token !== !!repo) throw new ConfigError('Set both GITHUB_TOKEN and GITHUB_REPO (owner/name) to mirror feedback to GitHub issues, or neither.')
   if (repo && !/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new ConfigError('GITHUB_REPO must look like owner/name.')
-  return { adminToken, github: token && repo ? { token, repo } : undefined }
+  return { adminToken, github: token && repo ? { token, repo } : undefined, ai: aiConfig(env) }
 }
 
 export function loadConfig(env: Record<string, string | undefined>): Config {

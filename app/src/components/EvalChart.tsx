@@ -66,7 +66,7 @@ export default function EvalChart({ positions, sans, color, ply, issues, onJump 
         </svg>
       )}
       <div className="mt-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-muted" aria-live="polite">
-        <span>{show !== null && sans[show - 1] ? <>move {moveNo(show)} <span className="text-ink">{sans[show - 1]}</span> · {sp ? <span className={mine(sp.cp) >= 0 ? 'text-good' : 'text-bad'}>{fmt(mine(sp.cp))}</span> : 'analysing…'}</> : 'hover the curve · click to jump'}</span>
+        <span>{show !== null && sans[show - 1] ? <>move {moveNo(show)} <span className="text-ink">{sans[show - 1]}</span> · {sp ? <span className={mine(sp.cp) >= 0 ? 'text-good' : 'text-bad'}>{fmt(mine(sp.cp))}</span> : positions.length > show ? 'game over' : 'analysing…'}</> : 'hover the curve · click to jump'}</span>
         <span className="flex items-center gap-3">
           <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-bad" />blunder</span>
           <span className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-info" />mistake</span>

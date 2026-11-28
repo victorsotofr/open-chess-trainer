@@ -20,7 +20,8 @@ const session = createRoute({ getParentRoute: () => root, path: '/session', comp
 const review = createRoute({ getParentRoute: () => root, path: '/review', component: Review })
 const stats = createRoute({ getParentRoute: () => root, path: '/stats', component: Stats })
 const about = createRoute({ getParentRoute: () => root, path: '/about', component: About })
-const play = createRoute({ getParentRoute: () => root, path: '/play', component: Play })
+const play = createRoute({ getParentRoute: () => root, path: '/play', component: Play,
+  validateSearch: (s: Record<string, unknown>): { level?: number } => (Number.isInteger(s.level) && Number(s.level) >= 1 && Number(s.level) <= 8 ? { level: Number(s.level) } : {}) })
 const playReview = createRoute({ getParentRoute: () => root, path: '/play/$gameId', component: GameReview })
 const rush = createRoute({ getParentRoute: () => root, path: '/rush', component: Rush })
 

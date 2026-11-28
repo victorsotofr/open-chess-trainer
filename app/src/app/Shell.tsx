@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useApp } from './data'
 import { updateProfile } from '../core/store'
 import { FeedbackButton } from '../components/Feedback'
+import Coach from '../components/Coach'
 
 const NAV = [
   { to: '/play', label: 'Play' },
@@ -51,6 +52,7 @@ export default function Shell() {
         </div>
       </header>
       <AchievementToast />
+      <Coach />
       <main className="flex min-h-0 flex-1 flex-col pb-[56px] md:pb-0"><Outlet /></main>
       <nav className="fixed inset-x-0 bottom-0 z-20 flex h-[56px] items-center justify-around border-t border-line bg-bg md:hidden" aria-label="Main mobile">{navItems}</nav>
     </div>

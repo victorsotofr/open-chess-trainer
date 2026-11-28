@@ -20,6 +20,10 @@ services:
       FEEDBACK_ADMIN_TOKEN: ${FEEDBACK_ADMIN_TOKEN:-}   # enables the admin API + `npm run feedback`
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}                   # optional (off at first): mirror feedback to GitHub issues
       GITHUB_REPO: ${GITHUB_REPO:-}
+      MISTRAL_API_KEY: ${MISTRAL_API_KEY:-}             # AI coach (optional; everything else works without it)
+      AI_BASE_URL: ${AI_BASE_URL:-}                     # other OpenAI-compatible provider: set all three
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-}
     volumes:
       - db:/data/db                 # named volume (chess-puzzles_db): writable by the app user, survives rebuilds
     restart: unless-stopped

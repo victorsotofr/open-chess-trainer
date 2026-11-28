@@ -49,7 +49,7 @@ async function main() {
     app.get('*', (c) => (c.req.path.startsWith('/api/') || c.req.path.startsWith('/data/') ? c.json({ error: 'not found' }, 404) : c.html(index)))
   }
   serve({ fetch: app.fetch, port: config.port }, () =>
-    console.log(`open-chess-trainer on :${config.port} · auth=${config.authMode} · db ${config.dbPath} · feedback admin ${config.adminToken ? 'on' : 'off'}${config.github ? ` · GitHub mirror → ${config.github.repo}` : ''}`))
+    console.log(`open-chess-trainer on :${config.port} · auth=${config.authMode} · db ${config.dbPath} · feedback admin ${config.adminToken ? 'on' : 'off'} · AI ${config.ai ? `${config.ai.model} @ ${new URL(config.ai.baseUrl).host}` : 'off'}${config.github ? ` · GitHub mirror → ${config.github.repo}` : ''}`))
 }
 
 void main()

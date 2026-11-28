@@ -7,6 +7,7 @@ Open-source chess tactics course on the Lichess puzzle database (CC0), plus play
 - **Own identity.** Compose project `chess-puzzles` (volume `chess-puzzles_db`), image `open-chess-trainer`, ports 8090 (container) / 5190 + 8790 (dev), IndexedDB `open-chess-trainer`, Better Auth cookie prefix `oct`. Never reuse the private app's names.
 - **Honest feedback.** Course puzzles: reference solution + precomputed Stockfish verdicts (`pipeline/judge.py`). Reference judging elsewhere: any legal checkmate is accepted; otherwise "doesn't match the solution", never an invented refutation. Rewards never pay for hints or shown solutions.
 - **Three measures, never conflated:** course progress, puzzle rating, Stockfish level (approximate). None is presented as a human rating.
+- **Coach: code finds the facts, AI explains them.** Everything except chat and explanations must work with no API key; AI buttons use `lib/useAi.ts` and are hidden without one. A mistake gets a theme only when provable (`lib/motifs.ts`); a theme without a course chapter has `chapter: null` (update `THEMES` and `CHAPTER_THEMES` when chapters are added). The coach is hidden during puzzle sessions, Rush and games. `/api/coach` is guarded and rate-limited; the key stays server-side and goes only to the URL it was set for.
 - **Explicit config.** `AUTH_MODE` must be `local` or `google`; google without keys exits 78. Progress routes are guarded (`server/src/app.ts`); the puzzle pack is public static data.
 - **Feedback mirror to GitHub stays off** until reports have been reviewed.
 

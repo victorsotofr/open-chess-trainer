@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { useActorRef, useSelector } from '@xstate/react'
 import { Chess } from 'chess.js'
 import type { DrawShape } from '@lichess-org/chessground/draw'
@@ -15,8 +15,9 @@ import { pieceImage } from '../lib/pieceImages'
 import { useApp } from '../app/data'
 import { TIME_CONTROLS, tcLabel, type GameRecord, type TimeControl } from '@shared/game'
 import { playRating, recordByLevel } from '@shared/rating'
-
-export const levelElo = (n: number) => LEVELS.find((l) => l.n === n)?.mid ?? 950
+import { levelElo, suggestLevel } from '../lib/coach'
+import { reviewWithCoach } from '../lib/coachBus'
+import { useAi } from '../lib/useAi'
 
 type StartArgs = [color: 'white' | 'black', level: number, tc: TimeControl | null]
 
@@ -52,6 +53,7 @@ function fmt(ms: number) {
 function Game({ restore, autostart, onNew, onMenu }: { restore: GameRecord | null; autostart: StartArgs | null; onNew: () => void; onMenu: () => void }) {
   const app = useApp()
   const nav = useNavigate()
+  const ai = useAi()
   const game = useActorRef(machine, { input: { restore } }) // stopped on unmount → engine terminated, clock paused
   const ask = useConfirm()
   const value = useSelector(game, (s) => JSON.stringify(s.value))
@@ -150,7 +152,8 @@ function Game({ restore, autostart, onNew, onMenu }: { restore: GameRecord | nul
           </div>
         ) : (
           <div className="flex flex-wrap gap-2">
-            <button className="btn btn-primary" onClick={() => nav({ to: '/play/$gameId', params: { gameId: c.gameId } })}>Review game</button>
+            {ai?.enabled && <button className="btn btn-primary" onClick={() => { reviewWithCoach(c.gameId); void nav({ to: '/play/$gameId', params: { gameId: c.gameId } }) }}>♞ Review with coach</button>}
+            <button className={`btn ${ai?.enabled ? '' : 'btn-primary'}`} onClick={() => nav({ to: '/play/$gameId', params: { gameId: c.gameId } })}>Review game</button>
             <button className="btn" onClick={onNew}>New game</button>
           </div>
         )}
@@ -176,10 +179,9 @@ function Setup({ onStart, active, onResume }: { onStart: (color: 'white' | 'blac
   const [color, setColor] = useState<'white' | 'black' | 'random'>('white')
   const [level, setLevel] = useState(3)
   const [tcId, setTcId] = useState(() => { try { return localStorage.getItem('play.tc') ?? '10+0' } catch { return '10+0' } })
-  useEffect(() => { if (lastLevel) setLevel(lastLevel) }, [lastLevel])
-  // nudge: 2+ wins and a winning record at this level → suggest the next one
-  const r = rec.get(level)
-  const suggestion = r && r.w >= 2 && r.w > r.l && level < 8 ? LEVELS[level] : null
+  const asked = useSearch({ from: '/play' }).level // a level picked in the coach
+  useEffect(() => { if (asked) setLevel(asked); else if (lastLevel) setLevel(lastLevel) }, [asked, lastLevel])
+  const suggested = suggestLevel(games)
   const tc = TIME_CONTROLS.find((t) => t.id === tcId) ?? TIME_CONTROLS[4]
   useEffect(() => {
     const h = (e: KeyboardEvent) => { if (e.key === 'Enter' && (e.target as HTMLElement)?.tagName !== 'BUTTON') if (onResume) onResume(); else onStart(color === 'random' ? (Math.random() < 0.5 ? 'white' : 'black') : color, level, tc.tc) }
@@ -229,7 +231,9 @@ function Setup({ onStart, active, onResume }: { onStart: (color: 'white' | 'blac
             })}
           </div>
           <p className="mt-1.5 text-[11px] text-faint">Rough Elo: 5–7 use Stockfish's Elo setting, 1–4 and 8 are estimates (engine Elo ≠ chess.com Elo).</p>
-          {suggestion && <p className="mt-1 text-[12px] text-good">[ok] You are beating level {level}. Ready for level {suggestion.n} ({suggestion.label})?</p>}
+          <p className="mt-1 text-[12px] text-muted">
+            <span className="text-accent">&gt;</span> Suggested: <button className="underline decoration-dashed underline-offset-4 hover:text-ink" onClick={() => setLevel(suggested.level)}>level {suggested.level} {LEVELS[suggested.level - 1].label}</button> · {suggested.reason}
+          </p>
         </div>
         <div className="fixed inset-x-0 bottom-[56px] z-10 border-t border-line bg-bg p-3 md:static md:border-0 md:bg-transparent md:p-0">
           <button className="btn btn-primary w-full justify-center py-4 text-[14px]" onClick={start}>

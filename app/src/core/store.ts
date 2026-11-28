@@ -27,7 +27,7 @@ interface GameRecordV1 { id: 'current'; schemaVersion: 1; gameId: string; color:
   result: null | { winner: 'white' | 'black' | null; reason: string }; startedAt: string; updatedAt: string }
 
 /** Per-position evaluation (White's point of view), best move and line. */
-export interface GameAnalysis { gameId: string; depth: number; positions: ({ cp: number; mate: number | null; best: string; pv: string[] } | null)[] }
+export interface GameAnalysis { gameId: string; movetime?: number; positions: ({ cp: number; mate: number | null; best: string; pv: string[] } | null)[] }
 
 interface OutboxEntry { attemptId: string; event: AttemptEvent; queuedAt: string }
 

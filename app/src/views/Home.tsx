@@ -5,6 +5,9 @@ import { startRun } from '../core/store'
 import { rushBest } from '../machines/rush'
 import { adoptSession, otherDeviceSessions, type RemoteSession } from '../core/sync'
 import { useEffect, useState } from 'react'
+import { useCoach } from '../lib/useCoach'
+import Practise from '../components/Practise'
+import { LEVELS } from '../machines/vsComputer'
 
 export default function Home() {
   const app = useApp()
@@ -68,7 +71,8 @@ export default function Home() {
           </div>
         </div>
       )}
-      <div className="mt-10 grid gap-4 md:grid-cols-3">
+      <NextUp />
+      <div className="mt-4 grid gap-4 md:grid-cols-3">
         <div className="panel p-5">
           <div className="label mb-3">Continue</div>
           {resume && resumeEx ? (
@@ -100,6 +104,31 @@ export default function Home() {
           </ul>
           <div className="mt-3 text-[11px] text-faint">+15 XP each · +25 for all three</div>
         </div>
+      </div>
+    </div>
+  )
+}
+
+/** What to study and what to play next, from your games and puzzle history. */
+function NextUp() {
+  const { needs, suggested, pending } = useCoach()
+  const top = needs[0]
+  return (
+    <div className="panel mt-6 grid gap-4 p-5 md:grid-cols-2">
+      <div>
+        <div className="label mb-2">Next up · study</div>
+        {top ? (
+          <>
+            <div className="mb-2 text-[12px] text-muted">{[top.inGames && `${top.inGames} mistake${top.inGames > 1 ? 's' : ''} in your games`, top.due && `${top.due} due`, top.firstTry !== null && `${Math.round(top.firstTry * 100)}% first try`].filter(Boolean).join(' · ')}</div>
+            <Practise chapter={top.chapter} />
+          </>
+        ) : <div className="text-[12px] text-muted">Nothing stands out yet. Continue your chapter.</div>}
+        {pending.length > 0 && <div className="mt-2 text-[11px] text-faint">{pending.length} game{pending.length > 1 ? 's' : ''} not analysed yet: open the Coach.</div>}
+      </div>
+      <div>
+        <div className="label mb-2">Next up · play</div>
+        <div className="mb-2 text-[12px] text-muted">{suggested.reason}</div>
+        <Link to="/play" search={{ level: suggested.level }} className="btn !px-2 !py-1 !text-[11px]">▸ play level {suggested.level} · {LEVELS[suggested.level - 1].label}</Link>
       </div>
     </div>
   )

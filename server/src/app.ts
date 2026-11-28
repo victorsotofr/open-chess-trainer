@@ -9,6 +9,7 @@ import { isPuzzleId } from '../../shared/progress'
 import { FEEDBACK_STATUS, isFeedbackStatus, validateFeedback, type FeedbackInput, type FeedbackItem } from '../../shared/feedback'
 import { createHash, timingSafeEqual } from 'node:crypto'
 import type { GitHub } from './github'
+import { askCoach, LIMITS, parseCoachRequest, TooLong, type CoachEvent } from './coach'
 import type { Config } from './config'
 import type { DB } from './db'
 
@@ -22,6 +23,8 @@ interface Deps {
   authHandler?: (req: Request) => Promise<Response> // Better Auth (google mode)
   gh?: GitHub // optional feedback mirror
   log?: (msg: string) => void
+  aiFetch?: typeof fetch // injected in tests
+  aiIdleMs?: number
 }
 
 interface FeedbackRow { id: string; created_at: string; updated_at: string; user_id: string | null; email: string | null; name: string | null; kind: string; status: string; message: string; context: string | null; reply: string | null; issue_url: string | null }
@@ -41,7 +44,7 @@ function isEvent(e: unknown): e is { attemptId: string; finishedAt: string; puzz
     && !Number.isNaN(Date.parse(x.finishedAt)) && isPuzzleId(x.puzzleId)
 }
 
-export function createApp({ config, db, resolveUser, authHandler, gh, log = console.error }: Deps) {
+export function createApp({ config, db, resolveUser, authHandler, gh, log = console.error, aiFetch, aiIdleMs }: Deps) {
   const app = new Hono<{ Variables: { user: User } }>()
 
   // per-client token bucket: generous for real use, stops runaway loops and abuse
@@ -83,6 +86,48 @@ export function createApp({ config, db, resolveUser, authHandler, gh, log = cons
   app.use('/api/sessions/*', guard)
   app.use('/api/profile', guard)
   app.use('/api/games', guard)
+  app.use('/api/coach', guard)
+
+  app.get('/api/coach', (c) => c.json(config.ai ? { enabled: true, model: config.ai.model, provider: new URL(config.ai.baseUrl).host } : { enabled: false }))
+  const asked = new Map<string, number[]>() // per user: timestamps of the last day's questions (each one costs money)
+  app.post('/api/coach', async (c) => {
+    if (!config.ai) return c.json({ error: 'AI is not configured' }, 503)
+    if (Number(c.req.header('content-length') ?? 0) > LIMITS.body * 4) return c.json({ error: 'request too large' }, 413)
+    const req = parseCoachRequest(await c.req.text())
+    if (typeof req === 'string') return c.json({ error: req }, req === 'request too large' ? 413 : 400)
+    const uid = c.get('user').id
+    const now = Date.now()
+    const recent = (asked.get(uid) ?? []).filter((t) => now - t < 86_400_000)
+    if (recent.length >= LIMITS.perDay || recent.filter((t) => now - t < 60_000).length >= LIMITS.perMinute) return c.json({ error: 'too many questions; try again later' }, 429)
+    asked.set(uid, [...recent, now])
+    const why = (e: unknown) => {
+      log(`coach: ${e instanceof Error ? e.message : e}`)
+      if (e instanceof TooLong) return `${e.message}: ask about one move`
+      return e instanceof Error && e.name === 'TimeoutError' ? 'the AI provider took too long' : 'the AI provider failed'
+    }
+    const left = new AbortController() // the reader went away: stop paying for the answer
+    let events: Awaited<ReturnType<typeof askCoach>>
+    try {
+      events = await askCoach(config.ai, req, { fetch: aiFetch, idleMs: aiIdleMs, signal: left.signal })
+    } catch (e) {
+      return c.json({ error: why(e) }, 502)
+    }
+    const line = (e: CoachEvent) => new TextEncoder().encode(`${JSON.stringify(e)}\n`)
+    return new Response(new ReadableStream<Uint8Array>({
+      async pull(out) {
+        try {
+          const next = await events.next()
+          if (!next.done) return out.enqueue(line(next.value))
+          out.enqueue(line({ type: 'done' }))
+        } catch (e) {
+          if (left.signal.aborted) return
+          out.enqueue(line({ type: 'error', error: why(e) }))
+        }
+        out.close()
+      },
+      cancel() { left.abort() },
+    }), { headers: { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store', 'x-accel-buffering': 'no' } })
+  })
 
   app.get('/api/progress', (c) => {
     const uid = c.get('user').id
