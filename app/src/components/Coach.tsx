@@ -39,7 +39,7 @@ export function CoachButton() {
   return (
     <button className={`btn !px-2 !py-1 text-[11px] ${open ? 'btn-primary' : ''}`} disabled={hidden} onClick={() => setCoachOpen(!open)} aria-label="Open the coach"
       title={hidden ? 'The coach waits until you finish solving or playing' : 'Coach: what to study, what to play, game reviews'}>
-      <span className="pixel">♞</span><span className="hidden sm:inline">Coach</span>
+      <span className="pixel">♞</span><span className="hidden lg:inline">Coach</span>
     </button>
   )
 }

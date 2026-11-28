@@ -78,8 +78,8 @@ export function FeedbackButton() {
   }, [])
   return (
     <>
-      <button className="relative text-[11px] uppercase tracking-[.1em] text-muted hover:text-ink" onClick={() => setOpen(true)} aria-label={`Send feedback${badge ? ` (${badge} update${badge > 1 ? 's' : ''})` : ''}`} title="Report a bug or suggest an idea">
-        <span className="hidden lg:inline">[ Feedback ]</span><span className="lg:hidden">[?]</span>
+      <button className="btn btn-ghost relative !px-2 !py-1 text-[12px] text-muted hover:text-ink" onClick={() => setOpen(true)} aria-label={`Send feedback${badge ? ` (${badge} update${badge > 1 ? 's' : ''})` : ''}`} title="Report a bug or suggest an idea">
+        <span aria-hidden>?</span>
         {badge > 0 && <span className="absolute -right-1.5 -top-1 h-2 w-2 bg-accent" />}
       </button>
       {/* portal: the top bar is its own stacking context, the dialog must sit above the phone tab bar */}
