@@ -30,3 +30,11 @@ describe('game review facts', () => {
 })
 
 function l0() { return lessonAt(game, positions, 4)!.better.frames[0].fen }
+
+describe('moments to replay', () => {
+  it('keeps the five costliest, in game order', async () => {
+    const { momentsOf } = await import('./learn')
+    const issues = [5, 1, 9, 3, 7, 2].map((d, k) => ({ i: k * 2, drop: d * 100 })) as unknown as Parameters<typeof momentsOf>[0]
+    expect(momentsOf(issues).map((m) => m.i)).toEqual([0, 4, 6, 8, 10])
+  })
+})

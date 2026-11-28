@@ -32,7 +32,7 @@ Three measures are kept separate and never presented as a human rating:
 ## Train on your own games
 
 - **Game report:** accuracy for both sides (this app's formula, not chess.com's), every move classified (book, great, best, good, inaccuracy, mistake, blunder), opening name, evaluation bar and badges on the board.
-- **Guided review:** step through the key moments with Next; on a mistake, find the better move yourself, or step through the line it allows and the better one.
+- **Learn from this game** (the default review): the moments that cost you most come back as puzzles, find the better move, see what happened, then one takeaway (your pattern and what to practise). The full analysis (report, chart, guided review, all moves) is one click away.
 - **Drills:** every mistake you make in an undecided position becomes a position to solve again, on a spaced schedule (1, 3, 7, 16, 35 days). Stockfish judges your answer: within 0.6 pawns of its best counts.
 - **Coach mode** (Play): after each move, Stockfish warns you if it loses 1.5 pawns or more and lets you take it back. Coached games are practice and never rated.
 - **Today's plan** on Home (about 30 minutes): drills, puzzle review, your weakest theme, one slow game.

@@ -19,6 +19,8 @@ import { lessonAt, written } from '../lib/review'
 import { explainWithCoach, onJump, reviewWithCoach, setReviewFocus } from '../lib/coachBus'
 import { useAi } from '../lib/useAi'
 import Drill from '../components/Drill'
+import { LearnBoard, LearnSide } from '../components/LearnFromGame'
+import { useLearn } from '../lib/learn'
 import { recordDrill } from '../lib/drills'
 import { CLASS_INFO, PHRASE, classifyGame, keyMoments, summary, winPct, type Classified, type MoveClass } from '../lib/classify'
 import { openingOf } from '../lib/openings'
@@ -89,6 +91,10 @@ function Review({ game }: { game: GameRecord }) {
   }, [frames.length, line, retry])
 
   const issues = findMistakes(game, positions).map((m) => ({ ...m, why: explainMistake(m.facts), motif: motifOf(m.facts) }))
+  // default: learn from the game (replay your mistakes); the full analysis is one click away
+  const learn = useLearn(analysed ? issues : [])
+  const [full, setFull] = useState(false)
+  const learning = analysed && !full && learn.moments.length > 0
   const current = ply > 0 ? byPly.get(ply - 1) : undefined
   const issue = issues.find((x) => x.i === ply - 1)
   const lesson = issue ? lessonAt(game, positions, issue.i) : null
@@ -136,6 +142,17 @@ function Review({ game }: { game: GameRecord }) {
   useEffect(() => onJump((id, p) => { if (id === game.gameId) { setGuided(null); go(p) } }), [game.gameId])
   const label = (i: number) => `${Math.floor(i / 2) + 1}${i % 2 ? '...' : '.'}${frames[i + 1].san}`
   const mine = (c?: Classified) => !!c && c.side === game.color
+
+  if (learning) return (
+    <div className="grid grid-cols-[minmax(0,1fr)] h-[calc(100dvh-var(--topbar)-56px)] min-h-0 grid-rows-[minmax(0,1fr)_auto] md:h-[calc(100dvh-var(--topbar))] md:grid-cols-[minmax(0,1fr)_minmax(300px,360px)] md:grid-rows-1">
+      <div className="flex min-h-0 flex-col items-center justify-start overflow-y-auto p-3 md:justify-center md:p-6">
+        <LearnBoard game={game} positions={positions} learn={learn} sans={frames.slice(1).map((f) => f.san!)} onFullAnalysis={() => setFull(true)} />
+      </div>
+      <aside className="max-h-[22dvh] min-h-0 overflow-y-auto border-t border-line p-4 md:max-h-none md:border-l md:border-t-0 md:p-5">
+        <LearnSide game={game} learn={learn} sans={frames.slice(1).map((f) => f.san!)} opponent={game.source ? `${foe} (${game.opponent?.rating ?? '?'})` : `Stockfish level ${game.level}`} onFullAnalysis={() => setFull(true)} />
+      </aside>
+    </div>
+  )
 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] h-[calc(100dvh-var(--topbar)-56px)] min-h-0 grid-rows-[auto_minmax(0,1fr)] md:h-[calc(100dvh-var(--topbar))] md:grid-cols-[minmax(0,1fr)_minmax(340px,420px)] md:grid-rows-1">
@@ -197,7 +214,8 @@ function Review({ game }: { game: GameRecord }) {
         )}
       </div>
       <aside className="flex min-h-0 flex-col gap-3 overflow-y-auto border-t border-line p-4 md:border-l md:border-t-0 md:p-5">
-        <Link to="/play" className="label hover:text-ink">← play</Link>
+        <div className="flex items-center justify-between gap-3"><Link to="/play" className="label hover:text-ink">← play</Link>
+          {learn.moments.length > 0 && <button className="label !text-accent hover:!text-ink" onClick={() => setFull(false)}>← learn from this game</button>}</div>
         <div className="text-[18px] font-semibold tracking-[.04em]">&gt; {res.toUpperCase()} · {game.result?.reason}</div>
         <div className="label">{game.source ? `${game.source} · vs ${foe} (${game.opponent?.rating ?? '?'})` : `Level ${game.level} ${level?.label}`} · {tcLabel(game.timeControl)} · you played {game.color} · {new Date(game.endedAt ?? game.updatedAt).toLocaleString()}{opening ? ` · ${opening.name}` : ''}</div>
 

@@ -2,7 +2,7 @@
  * "Find a better move" on a position from one of your games. The engine judges your move
  * (within 0.6 pawns of its best counts); only the first try is recorded.
  */
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Chess } from 'chess.js'
 import type { DrawShape } from '@lichess-org/chessground/draw'
 import type { Key } from '@lichess-org/chessground/types'
@@ -14,12 +14,14 @@ import type { DrillRecord } from '@shared/drills'
 
 type Phase = 'solve' | 'checking' | 'right' | 'wrong' | 'shown'
 
-export default function Drill({ drill, context, onResult, onNext, nextLabel = 'Next' }: {
+export default function Drill({ drill, context, onResult, onNext, nextLabel = 'Next', explain }: {
   drill: Pick<DrillRecord, 'fen' | 'played' | 'best' | 'bestCp' | 'drop' | 'theme'>
   context?: string
   onResult: (solved: boolean) => void
   onNext?: () => void
   nextLabel?: string
+  /** shown once the answer is known: what happened in the game and why */
+  explain?: ReactNode
 }) {
   const judge = useRef<Judge | null>(null)
   useEffect(() => { judge.current = createJudge(); return () => judge.current?.stop() }, [])
@@ -46,8 +48,11 @@ export default function Drill({ drill, context, onResult, onNext, nextLabel = 'N
     if (p?.type === 'p' && (to[1] === '8' || to[1] === '1')) { setPromo({ from, to }); return }
     void attempt(from + to)
   }
-  const shapes = useMemo<DrawShape[]>(() => phase === 'shown' || phase === 'right'
-    ? [{ orig: drill.best.slice(0, 2) as Key, dest: drill.best.slice(2, 4) as Key, brush: 'green' }] : [], [phase, drill.best])
+  // once revealed: your game move in red, the better one in green
+  const shapes = useMemo<DrawShape[]>(() => [
+    ...(phase === 'shown' ? [{ orig: drill.played.slice(0, 2) as Key, dest: drill.played.slice(2, 4) as Key, brush: 'red' }] : []),
+    ...(phase === 'shown' || phase === 'right' ? [{ orig: drill.best.slice(0, 2) as Key, dest: drill.best.slice(2, 4) as Key, brush: 'green' }] : []),
+  ], [phase, drill.best, drill.played])
   const theme = drill.theme && drill.theme in THEMES ? THEMES[drill.theme as ThemeId] : null
 
   return (
@@ -67,7 +72,8 @@ export default function Drill({ drill, context, onResult, onNext, nextLabel = 'N
         {phase === 'checking' && <div className="label">&gt; checking {tried?.san} with Stockfish…</div>}
         {phase === 'right' && <div className="text-good">[ok] {tried?.san} works{tried?.uci !== drill.best ? ` (the engine's choice was ${bestSan})` : ''}.{theme ? ` Theme: ${theme.name}.` : ''}</div>}
         {phase === 'wrong' && <div className="text-bad">[x] {tried?.san} {tried?.uci === drill.played ? 'is the move you played.' : 'still loses too much.'}</div>}
-        {phase === 'shown' && <div>The engine's move: <b>{bestSan}</b>.{theme ? ` Theme: ${theme.name}.` : ''}</div>}
+        {phase === 'shown' && <div>The better move: <b className="text-good">{bestSan}</b> (green). Your move in red.{theme ? ` Theme: ${theme.name}.` : ''}</div>}
+        {explain && phase !== 'solve' && phase !== 'checking' && <div className="mt-2 border-l-2 border-line-strong pl-3 font-sans text-ink/90">{explain}</div>}
         <div className="mt-2 flex flex-wrap gap-2">
           {phase === 'wrong' && <button className="btn" onClick={() => { setFen(drill.fen); setTried(null); setPhase('solve') }}>Try again</button>}
           {(phase === 'wrong' || phase === 'solve') && <button className="btn" onClick={() => { if (!reported.current) { reported.current = true; onResult(false) } setPhase('shown') }}>Show the move</button>}
