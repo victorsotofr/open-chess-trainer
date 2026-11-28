@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useWidth } from '../lib/useWidth'
 import { useApp } from '../app/data'
 import { PAGE, PageHeader, SectionLabel } from '../components/common'
@@ -53,6 +53,8 @@ export default function Stats() {
   return (
     <div className={PAGE}>
       <PageHeader title="STATS" sub="Your progress through the course, your games and your rating." />
+      <ChesscomCard />
+      <div className="mt-8" />
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         {[
           ['Solved', `${puzzles.length}`, `of ${total}`],
@@ -66,11 +68,11 @@ export default function Stats() {
 
       <WeekCard />
       <RatingCard />
-      <ChesscomCard />
 
-      <div className="mt-8 grid gap-6 lg:grid-cols-2">
+      <Fold title="Activity and XP per day">
+      <div className="grid gap-6 lg:grid-cols-2">
         <section>
-          <SectionLabel n="03">Activity · 12 weeks</SectionLabel>
+          <SectionLabel n="04">Activity · 12 weeks</SectionLabel>
           <div className="panel p-4">
             <div className="grid grid-flow-col grid-rows-7 gap-[3px]" style={{ width: 'max-content' }} onMouseLeave={() => setHover(null)}>
               {cells.map((d) => {
@@ -84,7 +86,7 @@ export default function Stats() {
           </div>
         </section>
         <section>
-          <SectionLabel n="04">XP per day · 30 days</SectionLabel>
+          <SectionLabel n="05">XP per day · 30 days</SectionLabel>
           <div className="panel p-4">
             <svg viewBox="0 0 300 100" className="h-[120px] w-full" role="img" aria-label="XP earned per day over the last 30 days" onMouseLeave={() => setHover(null)}>
               <line x1="0" y1="99" x2="300" y2="99" stroke="var(--line)" />
@@ -104,8 +106,11 @@ export default function Stats() {
         </section>
       </div>
 
-      <section className="mt-8">
-        <div className="flex items-center justify-between"><SectionLabel n="05">Chapters · first-try accuracy</SectionLabel>
+      </Fold>
+
+      <Fold title="Chapters · first-try accuracy">
+      <section>
+        <div className="flex items-center justify-end">
           <button className="label mb-3 ml-3 hover:text-ink" onClick={() => setTable(!table)}>{table ? 'chart' : 'table'}</button></div>
         {table ? (
           <table className="w-full text-[12px]"><thead><tr className="label text-left"><th className="py-1">Chapter</th><th>Solved</th><th>First try</th></tr></thead>
@@ -127,8 +132,10 @@ export default function Stats() {
         )}
       </section>
 
-      <section className="mt-8">
-        <SectionLabel n="06">Achievements · {app.achievements.filter((a) => a.earned).length}/{app.achievements.length}</SectionLabel>
+      </Fold>
+
+      <Fold title={`Achievements · ${app.achievements.filter((a) => a.earned).length}/${app.achievements.length}`}>
+      <section>
         <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
           {app.achievements.map((a) => (
             <div key={a.id} className={`border p-3 ${a.earned ? 'border-accent' : 'border-line opacity-50'}`}>
@@ -139,8 +146,10 @@ export default function Stats() {
         </div>
       </section>
 
-      <section className="mt-8 mb-6">
-        <SectionLabel n="07">Settings</SectionLabel>
+      </Fold>
+
+      <Fold title="Settings · daily goal, sounds, timezone, backup">
+      <section className="mb-6">
         <div className="panel grid gap-4 p-4 text-[12px] md:grid-cols-2">
           <label className="flex items-center gap-2">Daily goal
             <input type="number" min={1} max={50} className="w-16 border border-line-strong bg-bg px-2 py-1" value={app.profile.dailyGoal}
@@ -160,6 +169,7 @@ export default function Stats() {
           {note && <div className="text-info md:col-span-2">[i] {note}</div>}
         </div>
       </section>
+      </Fold>
     </div>
   )
 }
@@ -175,7 +185,7 @@ function WeekCard() {
   ]
   return (
     <section className="mt-8">
-      <SectionLabel n="01">This week · from {now.start}</SectionLabel>
+      <SectionLabel n="02">This week · from {now.start}</SectionLabel>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         {rows.map(([k, a, b, unit]) => {
           const delta = a !== null && b !== null ? a - b : null
@@ -202,7 +212,7 @@ function RatingCard() {
   const hist = r.history
   return (
     <section className="mt-8">
-      <SectionLabel n="02">Estimated rating · games vs computer</SectionLabel>
+      <SectionLabel n="03">Estimated rating · games vs computer</SectionLabel>
       <div className="grid gap-3 md:grid-cols-[220px_1fr]">
         <div className="panel p-4">
           <div className="label">Rating (est.)</div>
@@ -289,7 +299,7 @@ function ChesscomCard() {
   if (!stats.length && !trend.games) return null
   return (
     <section className="mt-8">
-      <SectionLabel n="02b">chess.com · imported games</SectionLabel>
+      <SectionLabel n="01">chess.com · imported games</SectionLabel>
       {stats.length > 0 && (
         <div className="grid gap-3 md:grid-cols-3">
           {stats.map((s) => (
@@ -351,5 +361,15 @@ function GoalChart({ points }: { points: { at: string; rating: number }[] }) {
         </svg>
       )}
     </div>
+  )
+}
+
+/** A section you open when you want it: keeps the page short. */
+function Fold({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <details className="group mt-4 border-t border-line pt-3">
+      <summary className="label flex cursor-pointer select-none list-none items-center gap-2 py-1 hover:text-ink"><span className="transition-transform group-open:rotate-90">▸</span>{title}</summary>
+      <div className="mt-3">{children}</div>
+    </details>
   )
 }

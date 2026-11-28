@@ -165,11 +165,9 @@ function Review({ game }: { game: GameRecord }) {
                 {open && lesson && <div className="mt-1 text-muted">{written(lesson[open.kind])}</div>}
               </div>
             )}
-            <div className="flex h-[min(52dvh,calc(100vw-40px))] w-full min-h-0 justify-center gap-2 md:h-[calc(100%-150px)]">
-              <EvalBar cp={shown ? null : evalNow} />
-              <div className="aspect-square h-full min-h-0 max-w-[calc(100%-20px)]">
-                <Board fen={shown ? shown.fen : frames[ply].fen} orientation={game.color} interactive={false} lastMove={shown ? shown.last : frames[ply].last} shapes={badge} />
-              </div>
+            <div className="h-[min(52dvh,calc(100vw-16px))] w-full min-h-0 md:h-[calc(100%-150px)]">
+              <Board fen={shown ? shown.fen : frames[ply].fen} orientation={game.color} interactive={false} lastMove={shown ? shown.last : frames[ply].last} shapes={badge}
+                evalPct={shown || evalNow === null ? null : winPct(evalNow)} />
             </div>
             {open ? (
               <div className="flex flex-wrap items-center justify-center gap-2">
@@ -247,8 +245,9 @@ function Review({ game }: { game: GameRecord }) {
           ))}
         </ul>
 
-        <SectionLabel n="04">Moves</SectionLabel>
-        <ol className="grid grid-cols-[2.5em_1fr_1fr] gap-x-2 text-[13px]">
+        <details className="border-t border-line pt-2">
+          <summary className="label cursor-pointer select-none py-1 hover:text-ink">▸ All moves · PGN</summary>
+        <ol className="mt-2 grid grid-cols-[2.5em_1fr_1fr] gap-x-2 text-[13px]">
           {Array.from({ length: Math.ceil(game.moves.length / 2) }, (_, r) => (
             <li key={r} className="contents">
               <span className="text-faint">{r + 1}.</span>
@@ -264,23 +263,13 @@ function Review({ game }: { game: GameRecord }) {
             </li>
           ))}
         </ol>
-
-        <div className="mt-auto flex flex-wrap gap-2 border-t border-dashed border-line-strong pt-3">
+        <div className="mt-3 flex flex-wrap gap-2">
           <button className="btn" onClick={async () => { await navigator.clipboard.writeText(pgn); setCopied(true); setTimeout(() => setCopied(false), 1500) }}>{copied ? 'Copied' : 'Copy PGN'}</button>
           <button className="btn" onClick={() => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([pgn], { type: 'application/x-chess-pgn' })); a.download = `game-${game.gameId.slice(0, 8)}.pgn`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000) }}>Download PGN</button>
-          <Link to="/play" className="btn btn-primary">New game</Link>
         </div>
+        </details>
+        <Link to="/play" className="btn btn-primary mt-auto self-start">New game</Link>
       </aside>
-    </div>
-  )
-}
-
-/** Vertical bar: how much of it is yours = your winning chances at the shown position. */
-function EvalBar({ cp }: { cp: number | null }) {
-  const pct = cp === null ? 50 : winPct(cp)
-  return (
-    <div className="relative w-3 shrink-0 self-stretch border border-line bg-[var(--sq-dark)]" title={cp === null ? '' : `${cp >= 0 ? '+' : ''}${(cp / 100).toFixed(1)} for you`} aria-hidden>
-      <div className="absolute inset-x-0 bottom-0 bg-ink transition-[height] duration-300" style={{ height: `${pct}%` }} />
     </div>
   )
 }

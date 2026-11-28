@@ -13,7 +13,8 @@ export const doneCoachRequest = () => set(null)
 export const useCoachRequest = () => useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l) }, () => current)
 
 /** Whether the coach drawer is open (the button lives in the top bar, the drawer in the shell). */
-let opened = (() => { try { return localStorage.getItem("coach.open") === "1" } catch { return false } })()
+// reopened after a reload only on wide screens, where it docks beside the page instead of covering it
+let opened = (() => { try { return localStorage.getItem('coach.open') === '1' && window.innerWidth >= 1280 } catch { return false } })()
 const openListeners = new Set<() => void>()
 export const setCoachOpen = (v: boolean) => { opened = v; try { localStorage.setItem("coach.open", v ? "1" : "0") } catch { /* per-tab only */ } openListeners.forEach((l) => l()) }
 export const useCoachOpen = () => useSyncExternalStore((l) => { openListeners.add(l); return () => openListeners.delete(l) }, () => opened)

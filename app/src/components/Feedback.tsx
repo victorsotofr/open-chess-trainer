@@ -73,7 +73,7 @@ export function FeedbackButton() {
   const [badge, setBadge] = useState(0)
   useEffect(() => { void refresh().then(setBadge) }, [])
   useEffect(() => {
-    const h = (e: Event) => { setOpen(true); (e as CustomEvent).detail && sessionStorage.setItem('feedback.kind', (e as CustomEvent).detail) }
+    const h = (e: Event) => { setOpen(true); const kind = (e as CustomEvent).detail; if (kind) sessionStorage.setItem('feedback.kind', kind) }
     addEventListener('open-feedback', h); return () => removeEventListener('open-feedback', h)
   }, [])
   return (

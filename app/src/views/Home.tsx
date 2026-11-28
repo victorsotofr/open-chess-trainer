@@ -102,7 +102,7 @@ function NextUp() {
           <li key={s.label} className="grid grid-cols-[1.5em_1fr] items-start gap-x-2 text-[13px] sm:grid-cols-[1.5em_1fr_auto]">
             <span className={`pixel ${s.done ? 'text-good' : 'text-faint'}`}>{s.done ? '✓' : i + 1}</span>
             <div className={s.done ? 'text-muted line-through' : ''}>{s.label}<div className="text-[11px] text-muted no-underline">{s.detail}</div></div>
-            <div className="col-start-2 mt-1 sm:col-start-3 sm:mt-0">{s.action}</div>
+            {!s.done && <div className="col-start-2 mt-1 sm:col-start-3 sm:mt-0">{s.action}</div>}
           </li>
         ))}
       </ol>

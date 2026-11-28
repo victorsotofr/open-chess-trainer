@@ -6,12 +6,13 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Chess } from 'chess.js'
 import { Link, useRouterState } from '@tanstack/react-router'
 import { useApp } from '../app/data'
-import { activeGame, db, getMeta, listDrills, setMeta, useLive, type GameAnalysis } from '../core/store'
+import { db, getMeta, listDrills, setMeta, useLive, type GameAnalysis } from '../core/store'
 import { isDrillDue, type DrillRecord } from '@shared/drills'
 import { blunderHistory, blunderTrend } from '../lib/insights'
 import { reviewFacts } from '../lib/review'
 import { isCurrent } from '../lib/mistakes'
 import { useAi } from '../lib/useAi'
+import { useCoachHidden } from '../lib/coachUi'
 import { doneCoachRequest, jumpTo, reviewWithCoach, setCoachOpen, useCoachOpen, useCoachRequest, useReviewFocus } from '../lib/coachBus'
 import { analyseGame } from '../lib/analysis'
 import { linkMoves, parseReply, readAnswer, snapshot, suggestionsFor, withoutPartialToken } from '../lib/coach'
@@ -20,13 +21,6 @@ import Practise from './Practise'
 
 interface Msg { role: 'user' | 'assistant'; content: string; actions?: string[]; reasoning?: string }
 
-
-/** The coach is unavailable while you solve or play, so it can never act as a free hint. */
-function useCoachHidden() {
-  const path = useRouterState({ select: (s) => s.location.pathname })
-  const playing = useLive(async () => !!(await activeGame()), [], false)
-  return path === '/session' || path === '/rush' || path === '/drills' || (path === '/play' && playing)
-}
 
 /** Top-bar button (only when the AI coach is available; everything else lives in the pages). Shortcut: C. */
 export function CoachButton() {
@@ -48,14 +42,6 @@ export function CoachButton() {
       <span className="pixel">♞</span><span className="hidden lg:inline">Coach</span>
     </button>
   )
-}
-
-/** True when the panel is on screen: the shell narrows the page beside it on wide screens. */
-export function useCoachDocked() {
-  const hidden = useCoachHidden()
-  const open = useCoachOpen()
-  const ai = useAi()
-  return open && !hidden && !!ai?.enabled
 }
 
 /** The drawer, mounted once in the shell. */
