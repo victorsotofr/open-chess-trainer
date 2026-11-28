@@ -100,7 +100,7 @@ function RushBoard({ actor, timer, lowTime, score, strikes, results, onQuit }: {
     actor.send({ type: 'MOVE', uci: from + to })
   }
   return (
-    <div className="grid h-[calc(100dvh-var(--topbar)-56px)] min-h-0 grid-rows-[auto_minmax(0,1fr)] md:h-[calc(100dvh-var(--topbar))] md:grid-cols-[1fr_minmax(300px,360px)] md:grid-rows-1">
+    <div className="grid h-[calc(100dvh-var(--topbar)-56px)] min-h-0 grid-rows-[auto_minmax(0,1fr)] md:h-[calc(100dvh-var(--topbar))] md:grid-cols-[minmax(0,1fr)_minmax(300px,360px)] md:grid-rows-1">
       <div className="flex min-h-0 items-center justify-center p-3 md:p-6">
         <div className="h-[min(60dvh,calc(100vw-16px))] w-full md:h-full">
           <Board fen={c.fen} orientation={white ? 'white' : 'black'} interactive={value === 'playing'} onMove={onMove} lastMove={c.lastMove} />

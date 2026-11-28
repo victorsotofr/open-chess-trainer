@@ -45,7 +45,7 @@ export default function Board({ fen, orientation, interactive, onMove, shapes = 
     if (size || !outer.current) return
     const ro = new ResizeObserver(([e]) => {
       const { width, height } = e.contentRect
-      setFit(Math.max(200, Math.floor(Math.min(width - GUTTER, height - GUTTER))))
+      setFit(Math.max(120, Math.floor(Math.min(width - GUTTER, height - GUTTER)))) // small enough for narrow cards (e.g. beside the docked coach)
     })
     ro.observe(outer.current)
     return () => ro.disconnect()

@@ -62,7 +62,7 @@ function ReviewView() {
       <div className="mt-8"><SectionLabel n="02">Mastery ladder · {inReview.length}</SectionLabel></div>
       {inReview.length > 0 && <p className="-mt-1 mb-3 text-[12px] text-muted">Every book puzzle you missed or needed help with. The bar shows its step out of {INTERVALS.length}; red ones are due today. Click a puzzle to practise it now (it only climbs a step on its due date).</p>}
       {inReview.length === 0 ? <p className="text-muted">No puzzles in review. Mistakes and hinted solves land here.</p> : (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3">
           {inReview.map((p) => {
             const ex = app.loaded!.byId.get(p.puzzleId)
             if (!ex) return null
@@ -70,7 +70,7 @@ function ReviewView() {
             return (
               <button key={p.puzzleId} onClick={() => practise(p.puzzleId, due)} title={due ? 'Due today: solve it to climb a step' : `Practise now · next step on ${p.due}`}
                 className={`panel block w-full p-3 text-left transition-colors hover:border-ink focus-visible:border-accent ${due ? 'border-bad/60' : ''}`}>
-                <Board fen={ex.fen} orientation={ex.fen.split(' ')[1] === 'w' ? 'white' : 'black'} interactive={false} size={176} />
+                <div className="aspect-square w-full"><Board fen={ex.fen} orientation={ex.fen.split(' ')[1] === 'w' ? 'white' : 'black'} interactive={false} /></div>
                 <div className="mt-2 flex items-start justify-between gap-2 text-[11px]"><span className="min-w-0">#{ex.id} · {ex.section}</span><span className={`shrink-0 ${due ? 'text-bad' : 'text-muted'}`}>{due ? 'due today' : `next ${new Date(p.due + 'T12:00:00Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`}</span></div>
                 <div className="mt-2 flex gap-1" aria-label={`Step ${p.box} of ${INTERVALS.length}`}>
                   {INTERVALS.map((_, i) => <span key={i} className={`h-1.5 flex-1 ${i < p.box - 1 ? 'bg-accent' : i === p.box - 1 ? 'bg-ink' : 'bg-line'}`} />)}

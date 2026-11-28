@@ -35,7 +35,7 @@ function ChapterView() {
   const sections = [...new Set(exs.map((e) => e.section))] // book order (exercise ids ascend through the chapter)
 
   return (
-    <div className="mx-auto grid w-full max-w-6xl gap-8 px-4 py-6 lg:grid-cols-[1fr_380px]">
+    <div className="mx-auto grid w-full max-w-6xl gap-8 px-4 py-6 lg:grid-cols-[minmax(0,1fr)_380px]">
       <article>
         <Link to="/learn" className="label hover:text-ink">← course</Link>
         <div className="mt-3 flex flex-wrap items-baseline gap-4">

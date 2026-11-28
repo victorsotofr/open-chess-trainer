@@ -63,7 +63,7 @@ function Run({ record, loaded }: { record: SessionRecord; loaded: LoadedBook }) 
 
   if (state === 'complete') return <RunComplete rec={rec} />
   return (
-    <div className="grid h-[calc(100dvh-var(--topbar)-56px)] min-h-0 grid-rows-[auto_minmax(0,1fr)] md:h-[calc(100dvh-var(--topbar))] md:grid-cols-[1fr_minmax(320px,380px)] md:grid-rows-1">
+    <div className="grid h-[calc(100dvh-var(--topbar)-56px)] min-h-0 grid-rows-[auto_minmax(0,1fr)] md:h-[calc(100dvh-var(--topbar))] md:grid-cols-[minmax(0,1fr)_minmax(320px,380px)] md:grid-rows-1">
       {child
         ? <PuzzlePane key={child.id + rec.index} actor={child} rec={rec} onExit={() => { run.send({ type: 'EXIT' }); if (rec.chapter) nav({ to: '/learn/$chapter', params: { chapter: String(rec.chapter) } }); else nav({ to: '/review' }) }} />
         : <BetweenPane rec={rec} exId={ex.id} onNext={() => run.send({ type: 'NEXT' })} />}

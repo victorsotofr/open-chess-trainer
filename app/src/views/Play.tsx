@@ -122,7 +122,7 @@ function Game({ restore, autostart, onNew, onMenu }: { restore: GameRecord | nul
   }
 
   return (
-    <div className="grid h-[calc(100dvh-var(--topbar)-56px)] min-h-0 grid-rows-[auto_minmax(0,1fr)] md:h-[calc(100dvh-var(--topbar))] md:grid-cols-[1fr_minmax(320px,380px)] md:grid-rows-1">
+    <div className="grid grid-cols-[minmax(0,1fr)] h-[calc(100dvh-var(--topbar)-56px)] min-h-0 grid-rows-[auto_minmax(0,1fr)] md:h-[calc(100dvh-var(--topbar))] md:grid-cols-[minmax(0,1fr)_minmax(320px,380px)] md:grid-rows-1">
       <div className="flex min-h-0 items-center justify-center p-3 md:p-6">
         <div className="h-[min(60dvh,calc(100vw-16px))] w-full md:h-full">
           <Board fen={c.fen} orientation={c.color} interactive={yourTurn} onMove={onMove} shapes={shapes} lastMove={c.lastMove} />
@@ -233,7 +233,7 @@ function Setup({ onStart, active, onResume }: { onStart: (...args: StartArgs) =>
   const start = () => onStart(color === 'random' ? (Math.random() < 0.5 ? 'white' : 'black') : color, level, tc.tc, coached)
   const lv = LEVELS.find((l) => l.n === level)!
   return (
-    <div className={`mx-auto grid w-full max-w-6xl gap-x-6 px-4 py-6 pb-28 md:h-[calc(100dvh-var(--topbar))] md:grid-cols-[1fr_320px] ${active ? 'md:grid-rows-[auto_auto_minmax(0,1fr)]' : 'md:grid-rows-[auto_minmax(0,1fr)]'} md:pb-5`}>
+    <div className={`mx-auto grid w-full max-w-6xl grid-cols-[minmax(0,1fr)] gap-x-6 px-4 py-6 pb-28 md:h-[calc(100dvh-var(--topbar))] md:grid-cols-[minmax(0,1fr)_320px] ${active ? 'md:grid-rows-[auto_auto_minmax(0,1fr)]' : 'md:grid-rows-[auto_minmax(0,1fr)]'} md:pb-5`}>
       <div className="md:col-span-2"><PageHeader title="PLAY" sub="vs Stockfish · no account needed · signed in, games sync across devices" /></div>
       {active && onResume && (
         <div className="panel mb-5 flex flex-wrap items-center justify-between gap-3 border-accent px-4 py-3 md:col-span-2">

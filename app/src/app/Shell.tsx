@@ -53,7 +53,7 @@ export default function Shell() {
       </header>
       <AchievementToast />
       <Coach />
-      <main className={`flex min-h-0 flex-1 flex-col pb-[56px] md:pb-0 ${docked ? 'lg:mr-[400px]' : ''}`}><Outlet /></main>
+      <main className={`flex min-h-0 flex-1 flex-col pb-[56px] md:pb-0 ${docked ? 'xl:mr-[400px]' : ''}`}><Outlet /></main>
       <nav className="fixed inset-x-0 bottom-0 z-20 flex h-[56px] items-stretch justify-around border-t border-line bg-bg md:hidden" aria-label="Main mobile">{navItems}</nav>
     </div>
   )

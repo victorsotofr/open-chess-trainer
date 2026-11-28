@@ -138,7 +138,7 @@ function Review({ game }: { game: GameRecord }) {
   const mine = (c?: Classified) => !!c && c.side === game.color
 
   return (
-    <div className="grid h-[calc(100dvh-var(--topbar)-56px)] min-h-0 grid-rows-[auto_minmax(0,1fr)] md:h-[calc(100dvh-var(--topbar))] md:grid-cols-[1fr_minmax(340px,420px)] md:grid-rows-1">
+    <div className="grid grid-cols-[minmax(0,1fr)] h-[calc(100dvh-var(--topbar)-56px)] min-h-0 grid-rows-[auto_minmax(0,1fr)] md:h-[calc(100dvh-var(--topbar))] md:grid-cols-[minmax(0,1fr)_minmax(340px,420px)] md:grid-rows-1">
       <div className="flex min-h-0 flex-col items-center justify-center gap-2 p-3 md:p-6">
         {retry !== null && positions[retry] ? (
           <Drill key={retry} drill={drillOf(retry)} context={`Retry · ${label(retry)}`} onResult={(ok) => void recordDrill(`${game.gameId}:${retry}`, ok)} onNext={() => setRetry(null)} nextLabel="Back to the game" />
@@ -206,7 +206,7 @@ function Review({ game }: { game: GameRecord }) {
         <SectionLabel n="01">Report {analysed ? '' : `· analysing ${positions.length}/${frames.length}`}</SectionLabel>
         {analysed ? (
           <div className="panel p-3 text-[12px]">
-            <div className="grid grid-cols-[1fr_auto_auto] items-baseline gap-x-4 gap-y-1">
+            <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-x-4 gap-y-1">
               <span className="label">Accuracy</span><span className="pixel text-[22px]">{sum[game.color].accuracy ?? '—'}</span><span className="pixel text-[22px] text-muted">{sum[game.color === 'white' ? 'black' : 'white'].accuracy ?? '—'}</span>
               <span /><span className="label">you</span><span className="label">{game.source ? 'them' : 'engine'}</span>
               {(Object.keys(CLASS_INFO) as MoveClass[]).map((c) => (
