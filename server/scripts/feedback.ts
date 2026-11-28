@@ -8,7 +8,7 @@
  *   npm run feedback -- export [--status new] > feedback.jsonl one JSON object per line
  *   npm run feedback -- mirror                                 retry GitHub issues for reports without one
  *
- * Config (env, or the repo's .env): FEEDBACK_URL (default http://127.0.0.1:8080), FEEDBACK_ADMIN_TOKEN.
+ * Config (env, or the repo's .env): FEEDBACK_URL (default http://127.0.0.1:8090, the compose port), FEEDBACK_ADMIN_TOKEN.
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -22,7 +22,7 @@ function env(name: string): string | undefined {
   return line?.slice(name.length + 1).trim().replace(/^["']|["']$/g, '') || undefined
 }
 
-const BASE = (env('FEEDBACK_URL') ?? 'http://127.0.0.1:8080').replace(/\/$/, '')
+const BASE = (env('FEEDBACK_URL') ?? 'http://127.0.0.1:8090').replace(/\/$/, '')
 const TOKEN = env('FEEDBACK_ADMIN_TOKEN')
 const die = (msg: string): never => { console.error(msg); process.exit(1) }
 if (!TOKEN) die('FEEDBACK_ADMIN_TOKEN is not set (env or .env). Generate one with: openssl rand -hex 24')

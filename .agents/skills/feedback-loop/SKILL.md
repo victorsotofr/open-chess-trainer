@@ -9,7 +9,7 @@ Testers send feedback from the in-app **Feedback** button. Each report is stored
 
 ## Tools
 
-Run from `server/`. The CLI reads `FEEDBACK_ADMIN_TOKEN` and `FEEDBACK_URL` (default `http://127.0.0.1:8080`) from the environment or the repo's `.env`.
+Run from `server/`. The CLI reads `FEEDBACK_ADMIN_TOKEN` and `FEEDBACK_URL` (default `http://127.0.0.1:8090`, this app's compose port; never 8080, which is the private workbook app) from the environment or the repo's `.env`.
 
 ```bash
 npm run feedback -- list --status new            # untriaged, newest first
