@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it } from 'vitest'
-import Dexie from 'dexie'
-import { db, commitAttempt, startRun, savePuzzleRecord, loadSession, exportProgress, importProgress, getProfile, bindOwner, getMeta } from './store'
+import Dexie, { liveQuery } from 'dexie'
+import { db, commitAttempt, startRun, savePuzzleRecord, advanceRun, endRun, loadSession, exportProgress, importProgress, getProfile, bindOwner, getMeta, bindThenEnable, readSession } from './store'
 import type { PuzzleProgressRecord } from '@shared/session'
 
 const rec = (p: Partial<PuzzleProgressRecord> = {}): PuzzleProgressRecord => ({
@@ -13,8 +13,8 @@ beforeEach(async () => { db.close(); await Dexie.delete('open-chess-trainer'); a
 
 describe('store', () => {
   it('commit is idempotent per attemptId (double submit counts once)', async () => {
-    await startRun({ kind: 'chapter', queue: ['t:1', 't:2'], chapter: 1, contentVersion: 'v' })
-    await savePuzzleRecord(rec())
+    const run = await startRun({ kind: 'chapter', queue: ['t:1', 't:2'], chapter: 1, contentVersion: 'v' })
+    await savePuzzleRecord(rec(), run.runId)
     await commitAttempt(rec(), { solverMoves: 2, mode: 'test' })
     await commitAttempt(rec(), { solverMoves: 2, mode: 'test' })
     expect(await db.events.count()).toBe(1)
@@ -23,8 +23,8 @@ describe('store', () => {
   })
 
   it('commit is atomic: a failure inside the transaction leaves nothing behind', async () => {
-    await startRun({ kind: 'chapter', queue: ['t:1'], chapter: 1, contentVersion: 'v' })
-    await savePuzzleRecord(rec())
+    const run = await startRun({ kind: 'chapter', queue: ['t:1'], chapter: 1, contentVersion: 'v' })
+    await savePuzzleRecord(rec(), run.runId)
     const bad = rec({ outcome: { kind: 'solved', result: 'clean', finishedAt: 'not-a-date', text: '' } })
     const orig = db.outbox.put.bind(db.outbox)
     db.outbox.put = (() => { throw new Error('boom') }) as typeof db.outbox.put
@@ -80,4 +80,58 @@ describe('v1 → v2 migration', () => {
     expect(evs.map((e) => e.puzzleId).sort()).toEqual(['legacy:2', 'legacy:27'])
     expect(await getProfile()).toMatchObject({ dailyGoal: 7, freePlay: true })
   })
+})
+
+describe('run-scoped writes, imports, live reads (docs/state-machines.md R3–R5)', () => {
+
+  it('a stale run (other tab, late callback) cannot write into the run that replaced it', async () => {
+    const old = await startRun({ kind: 'chapter', queue: ['t:1', 't:2', 't:3'], chapter: 1, contentVersion: 'v' })
+    const cur = await startRun({ kind: 'review', queue: ['t:7', 't:8'], chapter: null, contentVersion: 'v' })
+    await savePuzzleRecord(rec({ puzzleId: 't:2' }), old.runId)
+    await advanceRun(2, old.runId)
+    await endRun(old.runId)
+    const s = await loadSession()
+    expect(s!.runId).toBe(cur.runId)
+    expect(s!.index).toBe(0)
+    expect(s!.puzzle).toBeNull()
+    // the current run still writes normally
+    await advanceRun(1, cur.runId)
+    expect((await loadSession())!.index).toBe(1)
+    await endRun(cur.runId)
+    expect(await loadSession()).toBeNull()
+  })
+
+  it('an attempt is tagged with the run that produced it, not whatever run is current at commit time', async () => {
+    const old = await startRun({ kind: 'chapter', queue: ['t:1'], chapter: 1, contentVersion: 'v' })
+    await startRun({ kind: 'review', queue: ['t:7'], chapter: null, contentVersion: 'v' })
+    await commitAttempt(rec(), { solverMoves: 1, mode: 'test', run: { runId: old.runId, runKind: old.runKind } })
+    expect((await db.events.get('att-1'))!.runId).toBe(old.runId)
+    expect((await db.events.get('att-1'))!.runKind).toBe('chapter')
+  })
+
+  it('imported events are queued for upload', async () => {
+    await importProgress(JSON.stringify({ app: 'open-chess-trainer', version: 2, events: [{ attemptId: 'x1', puzzleId: 't:1', finishedAt: '2026-11-01T00:00:00Z' }], settings: [] }))
+    expect((await db.outbox.toArray()).map((o) => o.attemptId)).toEqual(['x1'])
+  })
+
+  it('binding that finishes after auth moved on does not enable sync', async () => {
+    const ctl = new AbortController()
+    let enabled = 0
+    const p = bindThenEnable('u1', ctl.signal, () => { enabled++ })
+    ctl.abort() // signed out / rechecking while the binding was in flight
+    await p
+    expect(enabled).toBe(0)
+    expect(await getMeta('owner', null)).toBe('u1') // the binding itself is harmless and kept
+    await bindThenEnable('u1', new AbortController().signal, () => { enabled++ })
+    expect(enabled).toBe(1)
+  })
+
+  it('the live session reader is read-only (an unsupported record reads as none, inside a liveQuery)', async () => {
+    await db.sessions.put({ id: 'learn', schemaVersion: 99 } as never)
+    const r = await new Promise((res) => {
+      const sub = liveQuery(readSession).subscribe({ next: (v) => { sub.unsubscribe(); res(['next', v]) }, error: (e) => res(['error', String(e)]) })
+    })
+    expect(r).toEqual(['next', null])
+  })
+
 })

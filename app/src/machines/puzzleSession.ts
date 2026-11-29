@@ -22,7 +22,7 @@ import type { Exercise, MoveVerdict } from '../lib/types'
 import { judgeMove, solverMoves, type MoveOutcome } from '../lib/puzzle'
 import { applyUci, positionAt, puzzleKey, replay } from '../core/restore'
 import type { PuzzleProgressRecord } from '@shared/session'
-import type { AttemptResult } from '@shared/progress'
+import type { AttemptResult, RunKind } from '@shared/progress'
 
 export type Feedback = { tone: 'good' | 'bad' | 'info'; text: string; arrow?: [string, string] } | null
 export type Outcome = NonNullable<PuzzleProgressRecord['outcome']>
@@ -43,7 +43,11 @@ export interface PuzzleContext {
   outcome: Outcome | null
   saveError: string | null
   oneShot: boolean
+  /** The run this attempt belongs to: durable writes are scoped to it (a stale run writes nothing). */
+  run: RunTag | null
 }
+
+export interface RunTag { runId: string; runKind: RunKind }
 
 export interface PuzzleInput {
   ex: Exercise
@@ -51,6 +55,7 @@ export interface PuzzleInput {
   restore?: PuzzleProgressRecord | null
   /** Puzzle Rush: a wrong move ends the puzzle as failed (no retry, no hints). */
   oneShot?: boolean
+  run?: RunTag | null
 }
 
 export type PuzzleEvent =
@@ -80,11 +85,11 @@ export const puzzleSession = setup({
   types: {} as { context: PuzzleContext; input: PuzzleInput; events: PuzzleEvent },
   actions: {
     /** Injected: write the durable PuzzleProgressRecord. */
-    persist: (_, _params: { record: PuzzleProgressRecord }) => {},
+    persist: (_, _params: { record: PuzzleProgressRecord; run: RunTag | null }) => {},
   },
   actors: {
     /** Injected: commit attempt event + outbox + session record in one transaction. */
-    saveAttempt: fromPromise<void, { record: PuzzleProgressRecord; solverMoves: number; mode: 'guided' | 'test' }>(async () => {}),
+    saveAttempt: fromPromise<void, { record: PuzzleProgressRecord; solverMoves: number; mode: 'guided' | 'test'; run: RunTag | null }>(async () => {}),
   },
   delays: { REPLY_DELAY: 550, BOUNCE_DELAY: 1200, REVEAL_DELAY: 1600 },
   guards: {
@@ -104,7 +109,7 @@ export const puzzleSession = setup({
   output: ({ context }) => ({ outcome: context.outcome, attemptId: context.attemptId, puzzleId: context.ex.id }),
   context: ({ input }) => {
     const r = input.restore
-    const base = { ex: input.ex, attemptId: input.attemptId, feedback: null, pending: null, saveError: null, oneShot: !!input.oneShot }
+    const base = { ex: input.ex, attemptId: input.attemptId, feedback: null, pending: null, saveError: null, oneShot: !!input.oneShot, run: input.run ?? null }
     if (r && r.puzzleKey === puzzleKey(input.ex)) {
       const rp = replay(input.ex, r.moves)
       return { ...base, attemptId: r.attemptId, startedAt: r.startedAt, moves: r.moves, k: rp.k, fen: rp.fen,
@@ -117,10 +122,10 @@ export const puzzleSession = setup({
   states: {
     boot: { always: [{ guard: 'restoredDone', target: 'finishing' }, { target: 'playing' }] },
     playing: {
-      entry: { type: 'persist', params: ({ context }) => ({ record: toRecord(context, false) }) },
+      entry: { type: 'persist', params: ({ context }) => ({ record: toRecord(context, false), run: context.run }) },
       on: {
         HINT: { guard: 'canHint', actions: [assign({ hints: ({ context }) => context.hints + 1 }),
-          { type: 'persist', params: ({ context }) => ({ record: toRecord(context, false) }) }] },
+          { type: 'persist', params: ({ context }) => ({ record: toRecord(context, false), run: context.run }) }] },
         MOVE: {
           target: 'judging',
           actions: assign(({ context, event }) => {
@@ -168,7 +173,7 @@ export const puzzleSession = setup({
     },
     replying: {
       // the solver's move is durable before the reply animates: a reload here resumes on the next solver turn
-      entry: { type: 'persist', params: ({ context }) => ({ record: toRecord(context, false) }) },
+      entry: { type: 'persist', params: ({ context }) => ({ record: toRecord(context, false), run: context.run }) },
       after: { REPLY_DELAY: { target: 'playing', actions: assign(({ context }) => {
         const r = applyUci(context.fen, context.ex.solution_uci[2 * context.k + 1])
         return { fen: r.fen, lastMove: [r.from, r.to] as [string, string], k: context.k + 1, pending: null }
@@ -178,7 +183,7 @@ export const puzzleSession = setup({
       after: { BOUNCE_DELAY: { target: 'playing', actions: assign(({ context }) => ({ ...positionAt(context.ex, context.k), pending: null })) } },
     },
     revealing: {
-      entry: { type: 'persist', params: ({ context }) => ({ record: toRecord(context, false) }) },
+      entry: { type: 'persist', params: ({ context }) => ({ record: toRecord(context, false), run: context.run }) },
       after: { REVEAL_DELAY: [
         { guard: 'hasReply', target: 'replying', actions: assign(({ context }) => {
           const book = context.ex.solution_uci[2 * context.k]
@@ -195,18 +200,18 @@ export const puzzleSession = setup({
       ] },
     },
     wrong: {
-      entry: { type: 'persist', params: ({ context }) => ({ record: toRecord(context, false) }) },
+      entry: { type: 'persist', params: ({ context }) => ({ record: toRecord(context, false), run: context.run }) },
       on: { RETRY: { target: 'playing', actions: assign(({ context }) => ({ ...positionAt(context.ex, context.k), feedback: null, pending: null })) } },
     },
     finishing: {
       entry: [assign(({ context }) => ({ feedback: { tone: 'good' as const, text: context.outcome!.text } })),
-        { type: 'persist', params: ({ context }) => ({ record: toRecord(context, false) }) }],
+        { type: 'persist', params: ({ context }) => ({ record: toRecord(context, false), run: context.run }) }],
       always: 'saving',
     },
     saving: {
       invoke: {
         src: 'saveAttempt',
-        input: ({ context }) => ({ record: toRecord(context, true), solverMoves: solverMoves(context.ex), mode: context.ex.mode }),
+        input: ({ context }) => ({ record: toRecord(context, true), solverMoves: solverMoves(context.ex), mode: context.ex.mode, run: context.run }),
         onDone: 'done',
         onError: { target: 'saveFailed', actions: assign({ saveError: ({ event }) => String(event.error) }) },
       },

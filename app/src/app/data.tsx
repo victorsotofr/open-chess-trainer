@@ -5,8 +5,8 @@ import { bookLoader, type LoadedBook } from '../machines/bookLoader'
 import { authMachine, type Me } from '../machines/auth'
 import { syncMachine } from '../machines/sync'
 import { flush } from '../core/sync'
-import { bindOwner } from '../core/store'
-import { db, getProfile, loadSession, useLive, defaultProfile, type Profile } from '../core/store'
+import { bindThenEnable } from '../core/store'
+import { db, getProfile, readSession, useLive, defaultProfile, type Profile } from '../core/store'
 import { dayIn, fold, isDue, liveStreak, type Progress } from '@shared/progress'
 import { completion, achievements, levelInfo, questsFor, questXp, stars, type Quest } from '../lib/gamify'
 import type { SessionRecord } from '@shared/session'
@@ -59,8 +59,11 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (auth === 'local' || auth === 'signedIn') {
       const uid = auth === 'local' ? 'local' : me?.user?.id
-      // bind local data to this account before any sync (never mix two people's progress)
-      void (uid ? bindOwner(uid) : Promise.resolve()).then(() => { syncRef.send({ type: 'ENABLE' }); loader.send({ type: 'RETRY' }) })
+      // bind local data to this account before any sync (never mix two people's progress); if auth
+      // moved on meanwhile (signed out, recheck), the aborted binding must not re-enable sync
+      const ctl = new AbortController()
+      void bindThenEnable(uid ?? null, ctl.signal, () => { syncRef.send({ type: 'ENABLE' }); loader.send({ type: 'RETRY' }) })
+      return () => ctl.abort()
     } else syncRef.send({ type: 'DISABLE' })
   }, [auth, me?.user?.id, syncRef, loader])
   // flush soon after a new attempt lands in the outbox, and when the network returns
@@ -79,7 +82,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   const stored = useLive(() => db.settings.get('profile'), [], undefined)
   const profile = useMemo(() => stored ?? defaultProfile({ deviceId: 'pending' }), [stored])
   const events = useLive(() => db.events.toArray(), [], [])
-  const session = useLive(loadSession, [], null)
+  const session = useLive(readSession, [], null) // read-only: a liveQuery cannot write
 
   const value = useMemo<AppData>(() => {
     const tz = profile.timeZone

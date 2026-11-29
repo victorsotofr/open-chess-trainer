@@ -14,6 +14,8 @@ Open-source chess tactics course on the Lichess puzzle database (CC0), plus play
 
 ## State machines (`app/src/machines/`) — one file per behaviour, unit-tested
 
+Full transition tables, the implicit machines (session record, outbox, game/drill sync flags, cursors, owner binding) and the reachable-invalid-state log live in `docs/state-machines.md`. Update it in the same commit as any change to a machine, a durable record or a sync rule.
+
 | Machine | States | Owner (stopped on unmount) |
 |---|---|---|
 | `puzzleSession` | boot → playing ⇄ judging → replying / bouncing / revealing / wrong → finishing → saving → done / saveFailed | child of `run` |
@@ -25,7 +27,7 @@ Open-source chess tactics course on the Lichess puzzle database (CC0), plus play
 | `sync` | paused → idle ⇄ flushing → offline (backoff) / error | `app/data.tsx` (enabled by auth) |
 | `bookLoader` (pack loader) | loading → ready / notInstalled / error (static `/data/pack.json`, no sign-in) | `app/data.tsx` |
 
-Durable contracts (versioned, independent of XState): `shared/session.ts` (SessionRecord), `shared/progress.ts` (AttemptEvent + deterministic fold), `shared/game.ts` (GameRecord v2), `shared/rating.ts` (Elo estimate fold). Local data is bound to one account (`bindOwner`). Pure logic: `lib/puzzle.ts`, `lib/gamify.ts`, `core/restore.ts`.
+Durable contracts (versioned, independent of XState): `shared/session.ts` (SessionRecord), `shared/progress.ts` (AttemptEvent + deterministic fold), `shared/game.ts` (GameRecord v2), `shared/rating.ts` (Elo estimate fold). Local data is bound to one account (`bindOwner`). Session writes are scoped by `runId`; a game/drill ack marks only the pushed `updatedAt` as synced. Pure logic: `lib/puzzle.ts`, `lib/gamify.ts`, `core/restore.ts`.
 
 ## Layout
 - `pipeline/` Python (venv `.venv`): `fetch.py` (download + pin the Lichess dump: `data/dump.json` sha256/date) → `coverage.py` (theme × rating-band counts, `pipeline/out/coverage.md`) → `pack.py` (curriculum selection from `pipeline/curriculum.yaml`, conversion with the setup move applied once, Stockfish verdicts via `judge.py` cached in `pipeline/out/verdicts.json`, lesson parsing/validation from `content/lessons/*.md`, Rush pool) → `app/public/data/pack.json` + `pipeline/out/pack-manifest.json`. `STOCKFISH=/path/to/stockfish` (native build).

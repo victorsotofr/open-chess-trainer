@@ -29,9 +29,9 @@ export const runMachine = setup({
   actors: { puzzleSession },
   actions: {
     /** Injected: persist run position (index) and clear the finished puzzle record. */
-    advance: (_, _p: { index: number }) => {},
+    advance: (_, _p: { index: number; runId: string }) => {},
     /** Injected: delete the session record when the run is complete. */
-    finish: () => {},
+    finish: (_, _p: { runId: string }) => {},
   },
   guards: {
     hasPuzzle: ({ context }) => context.record.index < context.record.queue.length && !!current(context),
@@ -41,9 +41,11 @@ export const runMachine = setup({
 }).createMachine({
   id: 'run',
   context: ({ input }) => {
-    // drop ids that no longer exist in the current book (content changed)
-    const queue = input.record.queue.filter((id) => input.exercises.has(id))
-    const index = Math.min(input.record.index, queue.length)
+    // drop ids that no longer exist in the current book (content changed); the index follows the
+    // same puzzle (or the next surviving one), not the same slot: dropping an earlier id must not skip one
+    const keep = (id: PuzzleId) => input.exercises.has(id)
+    const queue = input.record.queue.filter(keep)
+    const index = input.record.queue.slice(0, input.record.index).filter(keep).length
     return { record: { ...input.record, queue, index }, exercises: input.exercises, attemptKey: 0 }
   },
   initial: 'boot',
@@ -56,7 +58,8 @@ export const runMachine = setup({
         input: ({ context }) => {
           const ex = current(context)!
           const r = context.record.puzzle
-          return { ex, attemptId: crypto.randomUUID(), restore: r && r.puzzleId === ex.id ? r : null }
+          return { ex, attemptId: crypto.randomUUID(), restore: r && r.puzzleId === ex.id ? r : null,
+            run: { runId: context.record.runId, runKind: context.record.runKind } }
         },
         onDone: { target: 'between' },
       },
@@ -67,13 +70,13 @@ export const runMachine = setup({
         NEXT: [
           { guard: 'hasNext', target: 'puzzle', reenter: true, actions: [
             assign(({ context }) => ({ record: { ...context.record, index: context.record.index + 1, puzzle: null }, attemptKey: context.attemptKey + 1 })),
-            { type: 'advance', params: ({ context }) => ({ index: context.record.index }) }] },
+            { type: 'advance', params: ({ context }) => ({ index: context.record.index, runId: context.record.runId }) }] },
           { target: 'complete' },
         ],
         EXIT: 'exited',
       },
     },
-    complete: { entry: 'finish', type: 'final' },
+    complete: { entry: { type: 'finish', params: ({ context }) => ({ runId: context.record.runId }) }, type: 'final' },
     exited: { type: 'final' },
   },
 })

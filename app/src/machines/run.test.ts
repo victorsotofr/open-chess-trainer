@@ -62,4 +62,19 @@ describe('run', () => {
     actor.stop()
     expect(child.getSnapshot().status).toBe('stopped')
   })
+
+  it('content change: removing a puzzle before the current one keeps the run on the same puzzle', () => {
+    // queue [t:1, t:9, t:2, t:3] with t:9 gone from the pack; the session was on t:2 (index 2)
+    const { actor } = start(record({ queue: ['t:1', 't:9', 't:2', 't:3'], index: 2 }))
+    const ctx = actor.getSnapshot().context
+    expect(ctx.record.queue).toEqual(['t:1', 't:2', 't:3'])
+    expect(ctx.record.queue[ctx.record.index]).toBe('t:2')
+  })
+
+  it('content change: a removed current puzzle moves on to the next surviving one', () => {
+    const { actor } = start(record({ queue: ['t:1', 't:9', 't:2'], index: 1 }))
+    const ctx = actor.getSnapshot().context
+    expect(ctx.record.queue[ctx.record.index]).toBe('t:2')
+  })
 })
+

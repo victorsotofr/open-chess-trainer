@@ -2,16 +2,16 @@ import type { PuzzleId } from '@shared/progress'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useActorRef, useSelector } from '@xstate/react'
-import { fromPromise, type ActorRefFrom } from 'xstate'
+import type { ActorRefFrom } from 'xstate'
 import type { DrawShape } from '@lichess-org/chessground/draw'
 import type { Key } from '@lichess-org/chessground/types'
 import { Chess } from 'chess.js'
 import { useApp } from '../app/data'
 import { BookGate, Credit } from '../components/common'
 import Board from '../components/Board'
-import { runMachine } from '../machines/run'
 import { puzzleSession } from '../machines/puzzleSession'
-import { advanceRun, commitAttempt, endRun, loadSession, savePuzzleRecord, startRun } from '../core/store'
+import { loadSession, startRun } from '../core/store'
+import { runWithStore } from '../core/runStore'
 import { formatLine, solverMoves } from '../lib/puzzle'
 import type { SessionRecord } from '@shared/session'
 import type { LoadedBook } from '../machines/bookLoader'
@@ -43,15 +43,6 @@ function SessionGate() {
   return <Run key={record.runId} record={record} loaded={app.loaded!} />
 }
 
-const runWithStore = runMachine.provide({
-  actions: { advance: (_, p) => { void advanceRun(p.index) }, finish: () => { void endRun() } },
-  actors: {
-    puzzleSession: puzzleSession.provide({
-      actions: { persist: (_, p) => { void savePuzzleRecord(p.record) } },
-      actors: { saveAttempt: fromPromise(async ({ input }) => commitAttempt(input.record, { solverMoves: input.solverMoves, mode: input.mode })) },
-    }),
-  },
-})
 
 function Run({ record, loaded }: { record: SessionRecord; loaded: LoadedBook }) {
   const run = useActorRef(runWithStore, { input: { record, exercises: loaded.byId } }) // stopped on unmount → child + timers cancelled

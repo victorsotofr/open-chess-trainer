@@ -97,11 +97,20 @@ export async function updateProfile(patch: Partial<Omit<Profile, 'key' | 'device
 
 // ── sessions ────────────────────────────────────────────────────────────────
 
+/** Read-only (safe inside a liveQuery): an unsupported record reads as no session. */
+export async function readSession(): Promise<SessionRecord | null> {
+  const raw = await db.sessions.get('learn')
+  if (!raw) return null
+  const up = upgradeSession(raw)
+  return up.ok ? up.record : null
+}
+
+/** Like readSession, and closes an unsupported record cleanly (no penalty). Never call it from a liveQuery. */
 export async function loadSession(): Promise<SessionRecord | null> {
   const raw = await db.sessions.get('learn')
   if (!raw) return null
   const up = upgradeSession(raw)
-  if (!up.ok) { await db.sessions.delete('learn'); return null } // unsupported: closed cleanly, no penalty
+  if (!up.ok) { await db.sessions.delete('learn'); return null }
   return up.record
 }
 
@@ -114,15 +123,26 @@ export async function startRun(o: { kind: RunKind; queue: PuzzleId[]; chapter: n
   return rec
 }
 
-export async function savePuzzleRecord(puzzle: PuzzleProgressRecord) {
-  await db.sessions.update('learn', { puzzle, updatedAt: new Date().toISOString() })
+/**
+ * Run writes are scoped to their run: a stale run (another tab, a callback that lands after a new
+ * run started) is a no-op instead of overwriting the current run's position or puzzle.
+ */
+async function updateRun(runId: string, patch: Partial<SessionRecord>) {
+  await db.transaction('rw', db.sessions, async () => {
+    const s = await db.sessions.get('learn')
+    if (s?.runId === runId) await db.sessions.put({ ...s, ...patch, updatedAt: new Date().toISOString() })
+  })
 }
 
-export async function advanceRun(index: number) {
-  await db.sessions.update('learn', { index, puzzle: null, updatedAt: new Date().toISOString() })
-}
+export async function savePuzzleRecord(puzzle: PuzzleProgressRecord, runId: string) { await updateRun(runId, { puzzle }) }
 
-export async function endRun() { await db.sessions.delete('learn') }
+export async function advanceRun(index: number, runId: string) { await updateRun(runId, { index, puzzle: null }) }
+
+export async function endRun(runId: string) {
+  await db.transaction('rw', db.sessions, async () => {
+    if ((await db.sessions.get('learn'))?.runId === runId) await db.sessions.delete('learn')
+  })
+}
 
 /**
  * Commit a finished attempt atomically: event + outbox entry + session record, or nothing.
@@ -152,12 +172,18 @@ export async function exportProgress(): Promise<string> {
   return JSON.stringify({ app: 'open-chess-trainer', version: 2, exportedAt: new Date().toISOString(), events, settings }, null, 1)
 }
 
-/** Import merges events by attemptId (idempotent): importing twice changes nothing. */
+/**
+ * Import merges events by attemptId (idempotent): importing twice changes nothing. Imported events
+ * are queued in the outbox like new ones, so they reach the server and other devices (pushing an
+ * event the server already has is a no-op).
+ */
 export async function importProgress(json: string) {
   const d = JSON.parse(json)
   if (d.app !== 'open-chess-trainer' || d.version !== 2 || !Array.isArray(d.events)) throw new Error('Not an Open Chess Trainer backup')
-  await db.transaction('rw', db.events, db.settings, async () => {
+  await db.transaction('rw', db.events, db.outbox, db.settings, async () => {
     await db.events.bulkPut(d.events)
+    const queuedAt = new Date().toISOString()
+    await db.outbox.bulkPut((d.events as AttemptEvent[]).map((event) => ({ attemptId: event.attemptId, event, queuedAt })))
     const prof = (d.settings as Profile[]).find((s) => s.key === 'profile')
     if (prof) { const cur = await getProfile(); await db.settings.put({ ...prof, deviceId: cur.deviceId }) }
   })
@@ -232,4 +258,10 @@ export async function bindOwner(userId: string): Promise<'adopted' | 'same' | 's
     await db.meta.put({ key: 'owner', value: userId })
   })
   return 'switched'
+}
+
+/** Bind local data to `uid` (if any), then enable sync, unless the auth state that asked for it is gone. */
+export async function bindThenEnable(uid: string | null, signal: AbortSignal, enable: () => void) {
+  if (uid) await bindOwner(uid)
+  if (!signal.aborted) enable()
 }

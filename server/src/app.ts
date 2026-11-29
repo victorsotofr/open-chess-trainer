@@ -45,6 +45,20 @@ function isEvent(e: unknown): e is { attemptId: string; finishedAt: string; puzz
     && !Number.isNaN(Date.parse(x.finishedAt)) && isPuzzleId(x.puzzleId)
 }
 
+/**
+ * Incremental-pull cursor for games and drills: "server_ts|id". One push writes all its rows with
+ * the same server_ts, so a timestamp-only cursor skipped the rest of a push cut by a page boundary.
+ * A legacy timestamp-only cursor reads as (ts, ""): it re-delivers that instant's rows (merges are
+ * idempotent) and never skips one.
+ */
+type CursorRow = { server_ts: string; id: string; payload: string }
+export function parseCursor(since: string | undefined): { ts: string; id: string } {
+  const s = since ?? ''
+  const i = s.indexOf('|') // the timestamp never contains '|'; an id might
+  return i < 0 ? { ts: s, id: '' } : { ts: s.slice(0, i), id: s.slice(i + 1) }
+}
+const nextCursor = (rows: CursorRow[], since: string | undefined) => (rows.length ? `${rows[rows.length - 1].server_ts}|${rows[rows.length - 1].id}` : since ?? '')
+
 export function createApp({ config, db, resolveUser, authHandler, gh, log = console.error, aiFetch, aiIdleMs }: Deps) {
   const app = new Hono<{ Variables: { user: User } }>()
 
@@ -187,9 +201,10 @@ export function createApp({ config, db, resolveUser, authHandler, gh, log = cons
     return c.json({ acked: (body.games as { gameId: string }[]).map((g) => g.gameId) })
   })
   app.get('/api/games', (c) => {
-    const since = c.req.query('since') ?? ''
-    const rows = db.prepare('SELECT server_ts, payload FROM games WHERE user_id = ? AND server_ts > ? ORDER BY server_ts LIMIT 500').all(c.get('user').id, since) as { server_ts: string; payload: string }[]
-    return c.json({ games: rows.map((r) => JSON.parse(r.payload)), cursor: rows.length ? rows[rows.length - 1].server_ts : since, more: rows.length === 500 })
+    const { ts, id } = parseCursor(c.req.query('since'))
+    const rows = db.prepare(`SELECT server_ts, game_id AS id, payload FROM games WHERE user_id = ? AND (server_ts > ? OR (server_ts = ? AND game_id > ?))
+      ORDER BY server_ts, game_id LIMIT 500`).all(c.get('user').id, ts, ts, id) as CursorRow[]
+    return c.json({ games: rows.map((r) => JSON.parse(r.payload)), cursor: nextCursor(rows, c.req.query('since')), more: rows.length === 500 })
   })
 
   /** Your game mistakes as drills: upsert, newest updatedAt wins (idempotent). */
@@ -206,9 +221,10 @@ export function createApp({ config, db, resolveUser, authHandler, gh, log = cons
     return c.json({ acked: (body.drills as { drillId: string }[]).map((d) => d.drillId) })
   })
   app.get('/api/drills', (c) => {
-    const since = c.req.query('since') ?? ''
-    const rows = db.prepare('SELECT server_ts, payload FROM drills WHERE user_id = ? AND server_ts > ? ORDER BY server_ts LIMIT 1000').all(c.get('user').id, since) as { server_ts: string; payload: string }[]
-    return c.json({ drills: rows.map((r) => JSON.parse(r.payload)), cursor: rows.length ? rows[rows.length - 1].server_ts : since, more: rows.length === 1000 })
+    const { ts, id } = parseCursor(c.req.query('since'))
+    const rows = db.prepare(`SELECT server_ts, drill_id AS id, payload FROM drills WHERE user_id = ? AND (server_ts > ? OR (server_ts = ? AND drill_id > ?))
+      ORDER BY server_ts, drill_id LIMIT 1000`).all(c.get('user').id, ts, ts, id) as CursorRow[]
+    return c.json({ drills: rows.map((r) => JSON.parse(r.payload)), cursor: nextCursor(rows, c.req.query('since')), more: rows.length === 1000 })
   })
 
   app.put('/api/profile', async (c) => {

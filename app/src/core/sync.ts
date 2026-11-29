@@ -1,4 +1,5 @@
 /** Network side of sync. Any network failure surfaces as OfflineError (the machine backs off). */
+import type { Table } from 'dexie'
 import { db, getMeta, getProfile, loadSession, mergeDrills, mergeGames, setMeta } from './store'
 import type { DrillRecord } from '@shared/drills'
 import type { GameRecord } from '@shared/game'
@@ -17,6 +18,20 @@ async function api(path: string, init?: RequestInit): Promise<Response> {
   if (r.status === 502 || r.status === 503 || r.status === 504) throw new OfflineError(`server unavailable (${r.status})`)
   if (!r.ok) throw new Error(`${init?.method ?? 'GET'} ${path} → HTTP ${r.status}`)
   return r
+}
+
+/**
+ * An ack covers the version that was pushed, not whatever is stored now: a record changed while
+ * its push was in flight (a game that ended, a drill just reviewed) keeps synced=false and goes
+ * out on the next flush. Without this check the newer version was marked synced and never sent.
+ */
+async function markSynced<T extends { updatedAt: string; synced?: boolean }>(table: Table<T, string>, acked: string[], pushed: Map<string, string>) {
+  await db.transaction('rw', table, async () => {
+    for (const id of acked) {
+      const cur = await table.get(id)
+      if (cur && cur.updatedAt === pushed.get(id)) await table.put({ ...cur, synced: true })
+    }
+  })
 }
 
 export function deviceLabel(): string {
@@ -66,7 +81,7 @@ export async function flush(): Promise<{ pushed: number; pulled: number }> {
     const chunk = unsynced.slice(i, i + 100).map(({ synced: _s, ...g }) => g)
     const r = await api('/api/games', { method: 'POST', body: JSON.stringify({ games: chunk }) })
     const { acked } = (await r.json()) as { acked: string[] }
-    await db.gamesV2.where('gameId').anyOf(acked).modify({ synced: true })
+    await markSynced(db.gamesV2, acked, new Map(chunk.map((g) => [g.gameId, g.updatedAt])))
   }
   let gc = await getMeta<string>('gamesCursor', '')
   let gp: { games: GameRecord[]; cursor: string; more: boolean }
@@ -82,7 +97,7 @@ export async function flush(): Promise<{ pushed: number; pulled: number }> {
     const chunk = drills.slice(i, i + 200).map(({ synced: _s, ...d }) => d)
     const r = await api('/api/drills', { method: 'POST', body: JSON.stringify({ drills: chunk }) })
     const { acked } = (await r.json()) as { acked: string[] }
-    await db.drills.where('drillId').anyOf(acked).modify({ synced: true })
+    await markSynced(db.drills, acked, new Map(chunk.map((d) => [d.drillId, d.updatedAt])))
   }
   let dc = await getMeta<string>('drillsCursor', '')
   let dp: { drills: DrillRecord[]; cursor: string; more: boolean }

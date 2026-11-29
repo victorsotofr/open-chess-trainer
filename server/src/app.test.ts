@@ -99,6 +99,44 @@ describe('games', () => {
     expect(none.games).toHaveLength(0)
     expect((await (await req(mk(STRANGER), '/api/games')).json()).games).toHaveLength(0)
   })
+  it('paged pull never skips rows that share a write time across a page boundary', async () => {
+    const db = openDb(':memory:')
+    const a = createApp({ config: { ...base, allowedEmails: null }, db, resolveUser: async () => ME })
+    // three pushes of 200 games: each push shares one server_ts, and the 500-row page cuts the third one
+    for (let b = 0; b < 3; b++) await req(a, '/api/games', post({ games: Array.from({ length: 200 }, (_, i) => gr(`g${b}-${i}`, '2026-11-14T10:00:00Z')) }))
+    const seen = new Set<string>()
+    let cursor = ''
+    for (let page = 0; page < 5; page++) {
+      const r = await (await req(a, `/api/games?since=${encodeURIComponent(cursor)}`)).json() as { games: { gameId: string }[]; cursor: string; more: boolean }
+      r.games.forEach((g) => seen.add(g.gameId))
+      cursor = r.cursor
+      if (!r.more) break
+    }
+    expect(seen.size).toBe(600)
+  })
+  it('drills: paged pull never skips rows that share a write time', async () => {
+    const db = openDb(':memory:')
+    const a = createApp({ config: { ...base, allowedEmails: null }, db, resolveUser: async () => ME })
+    const dr = (id: string) => ({ schemaVersion: 1, drillId: id, gameId: 'g', ply: 1, fen: 'x', played: 'e2e4', best: 'd2d4', bestCp: 0, drop: 0, theme: null,
+      source: null, box: 1, due: null, attempts: 0, lastResult: null, lastAttemptAt: null, createdAt: 'x', updatedAt: '2026-11-14T10:00:00Z' })
+    for (let b = 0; b < 3; b++) await req(a, '/api/drills', post({ drills: Array.from({ length: 400 }, (_, i) => dr(`d${b}-${i}`)) }))
+    const seen = new Set<string>()
+    let cursor = ''
+    for (let page = 0; page < 5; page++) {
+      const r = await (await req(a, `/api/drills?since=${encodeURIComponent(cursor)}`)).json() as { drills: { drillId: string }[]; cursor: string; more: boolean }
+      r.drills.forEach((d) => seen.add(d.drillId))
+      cursor = r.cursor
+      if (!r.more) break
+    }
+    expect(seen.size).toBe(1200)
+  })
+  it('an old timestamp-only cursor still works (re-delivers at most the rows of that instant)', async () => {
+    const db = openDb(':memory:')
+    const a = createApp({ config: { ...base, allowedEmails: null }, db, resolveUser: async () => ME })
+    await req(a, '/api/games', post({ games: [gr('g1', '2026-11-14T10:00:00Z')] }))
+    const r = await (await req(a, `/api/games?since=${encodeURIComponent('2000-01-01T00:00:00.000Z')}`)).json()
+    expect(r.games).toHaveLength(1)
+  })
   it('rejects malformed games', async () => {
     expect((await req(app(ME), '/api/games', post({ games: [{ gameId: 'x' }] }))).status).toBe(400)
   })

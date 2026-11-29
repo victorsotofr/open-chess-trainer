@@ -16,16 +16,14 @@ export default function Rush() { return <BookGate><RushView /></BookGate> }
 
 function RushView() {
   const app = useApp()
-  const runIdRef = useRef('')
   const machine = useMemo(() => rushMachine.provide({
     actors: { puzzleSession: puzzleSession.provide({
-      actors: { saveAttempt: fromPromise(async ({ input }) => commitAttempt(input.record, { solverMoves: input.solverMoves, mode: input.mode, run: { runId: runIdRef.current, runKind: 'rush' } })) },
+      actors: { saveAttempt: fromPromise(async ({ input }) => commitAttempt(input.record, { solverMoves: input.solverMoves, mode: input.mode, run: input.run ?? undefined })) },
     }) },
   }), [])
   const rush = useActorRef(machine) // leaving the page stops the run (by design: not resumable)
   const state = useSelector(rush, (s) => s.value as string | Record<string, string>)
   const ctx = useSelector(rush, (s) => s.context)
-  runIdRef.current = ctx.runId
   const child = useSelector(rush, (s) => s.children.puzzle as ActorRefFrom<typeof puzzleSession> | undefined)
   const { best, runs } = rushBest(app.progress)
   const running = typeof state === 'object'

@@ -91,7 +91,8 @@ export const rushMachine = setup({
           invoke: {
             id: 'puzzle',
             src: 'puzzleSession',
-            input: ({ context }) => ({ ex: context.queue[context.index], attemptId: crypto.randomUUID(), oneShot: true }),
+            input: ({ context }) => ({ ex: context.queue[context.index], attemptId: crypto.randomUUID(), oneShot: true,
+              run: { runId: context.runId, runKind: 'rush' as const } }),
             onDone: [
               { guard: 'solved', target: 'next', actions: assign(({ context, event }) => ({
                 score: context.score + 1, results: [...context.results, { puzzleId: (event.output as DoneOutput).puzzleId, ok: true }] })) },

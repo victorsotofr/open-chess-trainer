@@ -1,4 +1,4 @@
-import { afterEach, describe, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createActor, waitFor } from 'xstate'
 import { authMachine } from './auth'
 
@@ -22,4 +22,20 @@ describe('auth', () => {
     await waitFor(actor, (s) => s.matches('signedOut'))
     actor.stop()
   })
+
+  it('a failed sign-in request returns to signedOut without navigating', async () => {
+    const loc = { pathname: '/learn', href: '/learn' }
+    vi.stubGlobal('location', loc)
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => url === '/api/auth/sign-in/social'
+      ? new Response('{"message":"boom"}', { status: 500 })
+      : Response.json({ mode: 'google', user: null, allowed: false })))
+    const actor = createActor(authMachine).start()
+    await waitFor(actor, (s) => s.matches('signedOut'))
+    actor.send({ type: 'SIGN_IN' })
+    await waitFor(actor, (s) => s.matches('redirecting'))
+    await waitFor(actor, (s) => s.matches('signedOut'))
+    expect(loc.href).toBe('/learn')
+    actor.stop()
+  })
 })
+

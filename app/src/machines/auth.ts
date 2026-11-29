@@ -22,7 +22,9 @@ export const authMachine = setup({
     signIn: fromPromise<void>(async () => {
       const r = await fetch('/api/auth/sign-in/social', { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ provider: 'google', callbackURL: location.pathname === '/' ? '/learn' : location.pathname }) })
-      const { url } = await r.json()
+      const { url } = (r.ok ? await r.json().catch(() => ({})) : {}) as { url?: unknown }
+      // never navigate to "undefined" or an error page: stay signed out and let the user retry
+      if (typeof url !== 'string' || !url) throw new Error(`sign-in failed (HTTP ${r.status})`)
       location.href = url
     }),
     signOut: fromPromise<void>(async () => {
