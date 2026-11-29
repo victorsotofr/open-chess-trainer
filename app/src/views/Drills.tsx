@@ -91,7 +91,7 @@ function AnalyseAll({ pending }: { pending: GameRecord[] }) {
   useEffect(() => {
     if (!next) { if (running && !pending.length) setRunning(false); return }
     const abort = new AbortController()
-    void analyseGame(next, abort.signal).then((r) => { if (r) setDone((n) => n + 1) })
+    analyseGame(next, abort.signal).then((r) => { if (r) setDone((n) => n + 1) }, () => setRunning(false)) // no engine: stop, never loop
     return () => abort.abort()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [next?.gameId, running])

@@ -59,4 +59,24 @@ describe('rush', () => {
     const p = fold([ev('r1', 'clean'), ev('r1', 'clean'), ev('r1', 'failed'), ev('r2', 'clean')], 'Europe/Paris')
     expect(rushBest(p)).toEqual({ best: 2, runs: 2 })
   })
+
+  it('a puzzle solved in time but still saving when time runs out counts on screen, as it does in the best score', async () => {
+    const clock = new SimulatedClock()
+    const slowSave = puzzleSession.provide({ actors: { saveAttempt: fromPromise(() => new Promise<void>(() => {})) } }) // never settles in time
+    const actor = createActor(rushMachine.provide({ actors: { puzzleSession: slowSave } }), { clock }).start()
+    actor.send({ type: 'START', queue: [mk(1), mk(2)], now: Date.now() })
+    const child = actor.getSnapshot().children.puzzle as ReturnType<typeof createActor<typeof puzzleSession>>
+    child.send({ type: 'MOVE', uci: 'a1a8' }); await tick()
+    expect(child.getSnapshot().value).toBe('saving')
+    clock.increment(RUSH_MS + 1)
+    expect(actor.getSnapshot().value).toBe('over')
+    expect(actor.getSnapshot().context).toMatchObject({ score: 1, strikes: 0 })
+    expect(actor.getSnapshot().context.results).toEqual([{ puzzleId: 't:1', ok: true }])
+  })
+  it('quitting mid-puzzle (undecided) counts nothing', async () => {
+    const { actor } = start()
+    actor.send({ type: 'QUIT' })
+    expect(actor.getSnapshot().context).toMatchObject({ score: 0, strikes: 0, results: [] })
+  })
 })
+

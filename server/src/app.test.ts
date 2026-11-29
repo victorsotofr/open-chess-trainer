@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createApp, type User } from './app'
 import { ConfigError, loadConfig, type Config } from './config'
 import { openDb } from './db'
@@ -136,6 +136,33 @@ describe('games', () => {
     await req(a, '/api/games', post({ games: [gr('g1', '2026-11-14T10:00:00Z')] }))
     const r = await (await req(a, `/api/games?since=${encodeURIComponent('2000-01-01T00:00:00.000Z')}`)).json()
     expect(r.games).toHaveLength(1)
+  })
+  it('two pushes in the same millisecond, or a clock that steps back, never hide rows from a device that pulled in between', async () => {
+    const db = openDb(':memory:')
+    const a = createApp({ config: { ...base, allowedEmails: null }, db, resolveUser: async () => ME })
+    const pull = async (since: string) => (await (await req(a, `/api/games?since=${encodeURIComponent(since)}`)).json()) as { games: { gameId: string }[]; cursor: string }
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date('2026-11-29T10:00:00.000Z'))
+      await req(a, '/api/games', post({ games: [gr('m', '2026-11-29T10:00:00Z')] }))
+      const p1 = await pull('')
+      await req(a, '/api/games', post({ games: [gr('a', '2026-11-29T10:00:00Z')] })) // same ms, lower id
+      const p2 = await pull(p1.cursor)
+      expect(p2.games.map((g) => g.gameId)).toEqual(['a'])
+      vi.setSystemTime(new Date('2026-11-29T09:00:00.000Z')) // server clock corrected backwards
+      await req(a, '/api/games', post({ games: [gr('z', '2026-11-29T10:00:00Z')] }))
+      expect((await pull(p2.cursor)).games.map((g) => g.gameId)).toEqual(['z'])
+    } finally { vi.useRealTimers() }
+  })
+  it('a server clock stepping back does not lock clients out (rate limiter)', async () => {
+    const a = app(ME)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date('2026-11-29T10:00:00.000Z'))
+      expect((await req(a, '/api/health')).status).toBe(200)
+      vi.setSystemTime(new Date('2026-11-29T09:00:00.000Z'))
+      expect((await req(a, '/api/health')).status).toBe(200)
+    } finally { vi.useRealTimers() }
   })
   it('rejects malformed games', async () => {
     expect((await req(app(ME), '/api/games', post({ games: [{ gameId: 'x' }] }))).status).toBe(400)

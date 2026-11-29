@@ -8,7 +8,7 @@ import Board from '../components/Board'
 import { PageHeader, SectionLabel } from '../components/common'
 import { useConfirm } from '../components/Confirm'
 import { LEVELS, START_FEN, sideToMove, vsComputer } from '../machines/vsComputer'
-import { abandonGame, activeGame, deleteGame, getGame, listGames, saveGame, useLive } from '../core/store'
+import { abandonGame, activeGame, deleteGame, gameWriter, getGame, listGames, saveGame, useLive } from '../core/store'
 import { guessUsername, importPgn } from '../lib/importPgn'
 import { play as playSound } from '../lib/sound'
 import { material } from '../lib/material'
@@ -30,6 +30,7 @@ export default function Play() {
   const [key, setKey] = useState(0)
   const [menu, setMenu] = useState(false)
   const [autostart, setAutostart] = useState<StartArgs | null>(null) // state, not a ref read during render (StrictMode renders twice)
+  const [notice, setNotice] = useState<string | null>(null)
   const ask = useConfirm()
   useEffect(() => { void activeGame().then(setRestore) }, [key])
   if (restore === undefined) return null
@@ -41,10 +42,17 @@ export default function Play() {
       reload(false, args)
     }} />
   )
-  return <Game key={key} restore={restore} autostart={autostart} onNew={() => reload(false)} onMenu={() => reload(true)} />
+  return <>
+    <Game key={key} restore={restore} autostart={autostart} onNew={() => reload(false)} onMenu={() => reload(true)}
+      onConflict={() => { setNotice('This game moved on in another tab or device. Showing its latest position.'); reload(false) }} />
+    {notice && (
+      <div className="fixed inset-x-4 bottom-4 z-30 mx-auto max-w-md panel flex items-center justify-between gap-3 border-accent p-3 text-[12px]" role="status">
+        <span>[i] {notice}</span><button className="btn !py-1" onClick={() => setNotice(null)}>OK</button>
+      </div>
+    )}
+  </>
 }
 
-const machine = vsComputer.provide({ actions: { persist: (_, p) => { if (p.record.gameId) void saveGame(p.record) } } })
 
 function fmt(ms: number) {
   if (ms < 10_000) return (Math.max(0, ms) / 1000).toFixed(1)
@@ -52,10 +60,14 @@ function fmt(ms: number) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
 
-function Game({ restore, autostart, onNew, onMenu }: { restore: GameRecord | null; autostart: StartArgs | null; onNew: () => void; onMenu: () => void }) {
+function Game({ restore, autostart, onNew, onMenu, onConflict }: { restore: GameRecord | null; autostart: StartArgs | null; onNew: () => void; onMenu: () => void; onConflict: () => void }) {
   const app = useApp()
   const nav = useNavigate()
   const ai = useAi()
+  // one writer per board: a stale board (other tab, game advanced on another device) never overwrites the newer game
+  const conflict = useRef(onConflict)
+  conflict.current = onConflict
+  const machine = useMemo(() => { const write = gameWriter(restore, () => conflict.current()); return vsComputer.provide({ actions: { persist: (_, p) => { void write(p.record) } } }) }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const game = useActorRef(machine, { input: { restore } }) // stopped on unmount → engine terminated, clock paused
   const ask = useConfirm()
   const value = useSelector(game, (s) => JSON.stringify(s.value))
@@ -101,7 +113,7 @@ function Game({ restore, autostart, onNew, onMenu }: { restore: GameRecord | nul
   }
   const level = LEVELS.find((l) => l.n === c.level)!
   const status = over ? (c.result!.winner === null ? `DRAW · ${c.result!.reason}` : c.result!.winner === c.color ? `YOU WIN · ${c.result!.reason}` : `STOCKFISH WINS · ${c.result!.reason}`)
-    : thinking ? 'STOCKFISH THINKING…' : 'YOUR MOVE'
+    : c.engineError && thinking ? 'STOCKFISH STOPPED' : thinking ? 'STOCKFISH THINKING…' : 'YOUR MOVE'
   const opp = c.color === 'white' ? 'black' : 'white'
   const mat = material(c.fen)
   const row = (side: 'white' | 'black', who: string) => {
@@ -147,6 +159,11 @@ function Game({ restore, autostart, onNew, onMenu }: { restore: GameRecord | nul
           <span className="text-accent">&gt;</span>{status}
         </div>
         {row(c.color, 'You')}
+        {c.engineError && !over && (
+          <div className="border border-bad p-2 text-[12px]" role="alert">
+            <span className="text-bad">[x]</span> Stockfish stopped working in this browser ({c.engineError}). The game is saved: leave it with Menu and resume it after reloading the page.
+          </div>
+        )}
         {c.coached && !over && warn && kept !== warn.ply && c.moves.length <= warn.ply + 2 && (
           <div className="border border-bad p-2 text-[12px]" role="alert">
             <div><span className="text-bad">[coach]</span> {warn.san} loses about {(warn.drop / 100).toFixed(1)} pawns. Look for what your opponent can take or threaten.</div>

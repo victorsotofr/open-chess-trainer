@@ -32,11 +32,15 @@ export interface GameAnalysis { gameId: string; movetime?: number; positions: ({
 
 interface OutboxEntry { attemptId: string; event: AttemptEvent; queuedAt: string }
 
+/** Unsynced work of an account that is not the current one (see bindOwner). Never uploaded under another account. */
+interface Parked { owner: string; outbox: OutboxEntry[]; games: GameRecord[]; drills: DrillRecord[]; parkedAt: string }
+
 class ChessDB extends Dexie {
   gamesV2!: Table<GameRecord & { synced?: boolean }, string>
   analysis!: Table<GameAnalysis, string>
   meta!: Table<{ key: string; value: unknown }, string>
   drills!: Table<DrillRecord & { synced?: boolean }, string>
+  parked!: Table<Parked, string>
   events!: Table<AttemptEvent, string>
   outbox!: Table<OutboxEntry, string>
   sessions!: Table<SessionRecord, string>
@@ -72,6 +76,8 @@ class ChessDB extends Dexie {
     this.version(6).stores({ meta: '&key' })
     // v7: your game mistakes as drills (synced)
     this.version(7).stores({ drills: '&drillId, due, gameId' })
+    // v8: unsynced work of a previous account, kept aside on an account switch
+    this.version(8).stores({ parked: '&owner' })
   }
 }
 
@@ -210,6 +216,35 @@ export async function activeGame(): Promise<GameRecord | null> {
 }
 export async function getGame(id: string): Promise<GameRecord | null> { return (await db.gamesV2.get(id)) ?? null }
 export async function saveGame(g: GameRecord) { await db.gamesV2.put({ ...g, synced: false }) }
+
+/**
+ * Optimistic write for the game on the board: it lands only if the stored version is still the one
+ * this board last wrote or loaded (`expected`, null for a new game). Otherwise the game moved on
+ * elsewhere (another tab, or another device via sync) and nothing is written: the caller reloads.
+ */
+export async function saveGameIfCurrent(g: GameRecord, expected: string | null): Promise<boolean> {
+  return db.transaction('rw', db.gamesV2, async () => {
+    const cur = await db.gamesV2.get(g.gameId)
+    if ((cur?.updatedAt ?? null) !== expected) return false
+    await db.gamesV2.put({ ...g, synced: false })
+    return true
+  })
+}
+
+/**
+ * The persist side of one board: remembers the version it last wrote (at issue time, so rapid
+ * fire-and-forget writes chain correctly) and reports a conflict once.
+ */
+export function gameWriter(restored: GameRecord | null, onConflict: () => void) {
+  let last: { gameId: string; updatedAt: string } | null = restored ? { gameId: restored.gameId, updatedAt: restored.updatedAt } : null
+  let conflicted = false
+  return (g: GameRecord) => {
+    if (conflicted || !g.gameId) return Promise.resolve()
+    const expected = last?.gameId === g.gameId ? last.updatedAt : null
+    last = { gameId: g.gameId, updatedAt: g.updatedAt }
+    return saveGameIfCurrent(g, expected).then((ok) => { if (!ok && !conflicted) { conflicted = true; onConflict() } })
+  }
+}
 /** Delete a game from history: a synced tombstone (newest updatedAt wins), so other devices drop it too. */
 export async function deleteGame(g: GameRecord) { await saveGame({ ...g, status: 'deleted', updatedAt: new Date().toISOString() }) }
 /** Abandon a paused game from outside the board (starting a new one): counts as a loss, like on chess.com. */
@@ -247,15 +282,32 @@ export async function setMeta(key: string, value: unknown) { await db.meta.put({
 /**
  * Bind local data to the signed-in account. Guest data (no owner yet) is adopted by the first
  * account; a *different* account starts from a clean local copy (its data is on the server),
- * so one person's progress is never uploaded into another's account.
+ * so one person's progress is never uploaded into another's account. What the previous account
+ * had not synced yet (outbox, unsynced games and drills) is parked, not lost: it comes back, and
+ * syncs, when that account signs in again on this device.
  */
 export async function bindOwner(userId: string): Promise<'adopted' | 'same' | 'switched'> {
   const owner = await getMeta<string | null>('owner', null)
   if (owner === userId) return 'same'
   if (owner === null) { await setMeta('owner', userId); return 'adopted' }
-  await db.transaction('rw', [db.events, db.outbox, db.sessions, db.gamesV2, db.analysis, db.meta, db.drills], async () => {
+  await db.transaction('rw', [db.events, db.outbox, db.sessions, db.gamesV2, db.analysis, db.meta, db.drills, db.parked], async () => {
+    const strip = <T extends { synced?: boolean }>({ synced: _s, ...x }: T) => x
+    const [outbox, games, drills, prev] = await Promise.all([db.outbox.toArray(), db.gamesV2.filter((g) => !g.synced).toArray(),
+      db.drills.filter((d) => !d.synced).toArray(), db.parked.get(owner)])
+    if (outbox.length || games.length || drills.length) {
+      await db.parked.put({ owner, parkedAt: new Date().toISOString(), outbox: [...(prev?.outbox ?? []), ...outbox],
+        games: [...(prev?.games ?? []), ...games.map(strip)], drills: [...(prev?.drills ?? []), ...drills.map(strip)] })
+    }
     await Promise.all([db.events.clear(), db.outbox.clear(), db.sessions.clear(), db.gamesV2.clear(), db.analysis.clear(), db.meta.clear(), db.drills.clear()])
     await db.meta.put({ key: 'owner', value: userId })
+    const mine = await db.parked.get(userId)
+    if (mine) {
+      await db.events.bulkPut(mine.outbox.map((o) => o.event))
+      await db.outbox.bulkPut(mine.outbox)
+      await db.gamesV2.bulkPut(mine.games.map((g) => ({ ...g, synced: false })))
+      await db.drills.bulkPut(mine.drills.map((d) => ({ ...d, synced: false })))
+      await db.parked.delete(userId)
+    }
   })
   return 'switched'
 }

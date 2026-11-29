@@ -149,4 +149,25 @@ describe('vsComputer', () => {
     actor.send({ type: 'MOVE', uci: 'a1a8' })
     expect(actor.getSnapshot().context.result).toEqual({ winner: 'white', reason: 'checkmate' })
   })
+
+  it('an engine crash pauses the game: no move, no win on time for you, the error is shown', async () => {
+    const crashing: EngineFactory = (onLine, onError) => ({
+      post: (c) => {
+        if (c === 'uci') setTimeout(() => onLine('uciok'))
+        else if (c === 'isready') setTimeout(() => onLine('readyok'))
+        else if (c.startsWith('go')) setTimeout(() => onError?.('wasm crashed'))
+      },
+      terminate: () => {},
+    })
+    const actor = createActor(vsComputer, { input: { factory: crashing, now } }).start()
+    actor.send({ type: 'START', color: 'black', level: 3, tc: { baseMs: 40, incMs: 0 } })
+    await tick(120) // well past the engine's 40 ms clock
+    expect(actor.getSnapshot().context.engineError).toBe('wasm crashed')
+    expect(JSON.stringify(actor.getSnapshot().value)).toContain('thinking')
+    expect(actor.getSnapshot().context.result).toBeNull()
+    actor.send({ type: 'RESIGN' })
+    expect(actor.getSnapshot().value).toBe('over')
+    actor.stop()
+  })
 })
+

@@ -47,7 +47,7 @@ const Ctx = createContext<AppData | null>(null)
 export function AppDataProvider({ children }: { children: ReactNode }) {
   const loader = useActorRef(bookLoader)
   const authRef = useActorRef(authMachine)
-  const syncRef = useActorRef(syncMachine.provide({ actors: { flush: fromPromise(() => flush()) } }))
+  const syncRef = useActorRef(syncMachine.provide({ actors: { flush: fromPromise(({ signal }) => flush(signal)) } }))
   const auth = useSelector(authRef, (s) => s.value as AppData['auth'])
   const me = useSelector(authRef, (s) => s.context.me)
   const sync = useSelector(syncRef, (s) => s.value as AppData['sync'])

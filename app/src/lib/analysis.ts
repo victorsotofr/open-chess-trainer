@@ -6,8 +6,9 @@ import { replayMoves } from '../machines/vsComputer'
 import { db } from '../core/store'
 import { drillsForGame } from './drills'
 import { ANALYSIS_MS, type PositionEval } from './mistakes'
+import { EngineUnavailable } from './judge'
 
-/** Analyse every position once. Resolves null when aborted (nothing is cached then). */
+/** Analyse every position once. Resolves null when aborted; rejects with EngineUnavailable if Stockfish cannot run (nothing is cached then). */
 export async function analyseGame(game: GameRecord, signal: AbortSignal, onProgress?: (positions: (PositionEval | null)[]) => void) {
   const a = createActor(engineMachine, { input: {} })
   a.start()
@@ -19,9 +20,10 @@ export async function analyseGame(game: GameRecord, signal: AbortSignal, onProgr
       if (g.isGameOver()) out.push(null)
       else {
         const id = `review:${game.gameId}:${i}`
-        const r = await new Promise<SearchResult | null>((res) => {
-          const stop = () => { sub.unsubscribe(); res(null) }
-          const sub = a.on('RESULT', (e) => { if (e.result.id === id) { sub.unsubscribe(); signal.removeEventListener('abort', stop); res(e.result) } })
+        const r = await new Promise<SearchResult | null>((res, rej) => {
+          const stop = () => { sub.unsubscribe(); fail.unsubscribe(); res(null) }
+          const sub = a.on('RESULT', (e) => { if (e.result.id === id) { sub.unsubscribe(); fail.unsubscribe(); signal.removeEventListener('abort', stop); res(e.result) } })
+          const fail = a.on('FAILED', (e) => { if (e.id === id) { sub.unsubscribe(); fail.unsubscribe(); signal.removeEventListener('abort', stop); rej(new EngineUnavailable(e.reason)) } })
           signal.addEventListener('abort', stop, { once: true })
           a.send({ type: 'SEARCH', req: { id, fen: g.fen(), movetime: ANALYSIS_MS, skill: 20 } })
         })

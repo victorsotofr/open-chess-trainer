@@ -26,7 +26,7 @@ or SQLite (server). Every invariant names the code or test that enforces it.
 | I3 | Game record lifecycle | implicit | M4, Play menu, history, sync | `gamesV2.status`, `.synced` |
 | I4 | Drill lifecycle (SRS) | implicit | `lib/drills.ts`, sync | `drills.box/due/status`, `.synced` |
 | I5 | Puzzle SRS box | implicit, derived | `shared/progress.ts` fold | none (folded from events) |
-| I6 | Local data owner | implicit | `bindOwner`, `bindThenEnable` | `meta['owner']` |
+| I6 | Local data owner | implicit | `bindOwner`, `bindThenEnable` | `meta['owner']`, `parked` |
 | I7 | Pull cursors | implicit | `core/sync.ts`, server | `meta[*Cursor]` |
 | I8 | Device checkpoint | implicit | `core/sync.ts`, server | `sessions_checkpoint` |
 | I9 | Play page mode | implicit (React) | `views/Play.tsx` | none |
@@ -104,8 +104,8 @@ Invariants
 | From | Event / condition | To | Effect |
 |---|---|---|---|
 | ready | START{queue} | running.puzzle | new runId, endsAt = now + 3 min |
-| running | after TIME_LEFT | over | child stopped |
-| running | QUIT | over | child stopped |
+| running | after TIME_LEFT | over | count a decided-but-saving puzzle, child stopped |
+| running | QUIT | over | count a decided-but-saving puzzle, child stopped |
 | running.puzzle | child done, solved | running.next | score+1 |
 | running.puzzle | child done, failed | running.next | strikes+1 |
 | running.next | strikes ≥ 3 / queue exhausted | over | — |
@@ -116,8 +116,8 @@ Invariants
 - Each puzzle is a one-shot `puzzleSession` with `run = {runId, runKind:'rush'}` passed as input
   (previously read from a ref written during render).
 - Not resumable by design. START is only offered with a non-empty pool (`Rush.tsx` disables the button).
-- Known, accepted: a puzzle whose save is still in flight when time runs out is committed (the move
-  was made in time) but not counted in the on-screen score; the personal best (from events) counts it.
+- The on-screen score equals the personal best derived from events: a puzzle decided in time but
+  still saving when the run ends is committed and counted (`countDecided`, R10).
 
 ## M4 `vsComputer` — a game against Stockfish
 
@@ -139,14 +139,17 @@ Invariants
 | thinking | entry | — | new request id, SEARCH |
 | thinking | ENGINE [expected id] | decide | apply engine move |
 | thinking | TAKEBACK [moves>0] | decide | CANCEL, undo your move |
-| thinking | after ENGINE_FLAG [timed] | over | CANCEL, win on time |
+| thinking | after ENGINE_FLAG [timed ∧ engine alive] | over | CANCEL, win on time |
+| playing | engine `failed` (ENGINE_FAILED) | (stays) | `engineError` set: game paused, banner; RESIGN/ABANDON/Menu still work |
 | over | entry | — | persist |
 | over | NEW_GAME | setup | — |
 
 Invariants
 - Results are applied only when their id equals `expected`/`hintExpected`; ids embed gameId, ply and a sequence.
 - Clocks pause off-page (no persisted turn start); restore starts the turn again.
-- Two tabs on one active game: last write wins per GameRecord (accepted; both are the same user).
+- A crashed engine never loses on time (`engineCanFlag`): that would be a fake win (R6).
+- Persist is version-checked (`gameWriter` → `saveGameIfCurrent`): a board whose game moved on in
+  another tab or on another device writes nothing, and Play reloads the latest version (R7).
 
 ## M5 `engine` — Stockfish worker
 
@@ -162,10 +165,16 @@ Invariants
 | searching | `bestmove` | ready | emit RESULT unless superseded or cancelled |
 | searching | SEARCH | searching | queue it, `stop` |
 | searching | CANCEL | searching | clear queue, mark current cancelled, `stop` |
+| booting | CANCEL | booting | drop the queued request |
+| booting | no `readyok` within BOOT_TIMEOUT (20 s) | failed | — |
+| any | worker error / factory throws (FAIL) | failed | — |
+| failed | entry | — | emit FAILED{id} for the current and queued requests |
+| failed | SEARCH | failed | emit FAILED{id} |
 
-Invariants: one search at a time; a superseded or cancelled result is never emitted. Known,
-accepted: CANCEL while booting is ignored (the queued request still runs; its result is dropped by
-id at the caller). A worker that never boots leaves callers waiting (drills show "checking…").
+Invariants: one search at a time; a superseded or cancelled result is never emitted; every request
+gets exactly one RESULT or FAILED, so no caller waits forever (R6). Callers: `lib/judge.ts` rejects
+with `EngineUnavailable`; `analyseGame` rejects (nothing cached; review shows the error); the drill
+board says "could not be checked" and records nothing; vsComputer pauses the game.
 
 ## M6 `auth`
 
@@ -190,7 +199,7 @@ navigates to an error page or to `undefined` (regression R5, `machines/auth.test
 
 | From | Event | To | Effect |
 |---|---|---|---|
-| * | DISABLE | paused | in-flight flush promise is orphaned (keeps running) |
+| * | DISABLE | paused | in-flight flush aborted (its `signal`): requests cancelled, no further local write |
 | paused | ENABLE | flushing | — |
 | idle | FLUSH / after 30 s | flushing | — |
 | flushing | done | idle | failures=0 |
@@ -207,8 +216,9 @@ Invariants (`core/sync.ts` `flush`)
 - Outbox entries are removed only when acked; pushes are idempotent (events keyed by attemptId).
 - A game or drill is marked `synced` only if its stored `updatedAt` is still the one that was
   pushed (`markSynced`). A version written while its push was in flight stays unsynced (R1).
-- Overlapping flushes (orphaned promise after DISABLE→ENABLE, or two tabs) are safe: every push is
-  idempotent, `markSynced` is version-checked, and a cursor that moves back only re-pulls.
+- A stopped flush stops: each step checks the abort signal and requests carry it (R11).
+- Overlapping flushes (two tabs) are safe: every push is idempotent, `markSynced` is
+  version-checked, and a cursor that moves back only re-pulls.
 
 ## M8 `bookLoader` (pack loader)
 
@@ -252,7 +262,8 @@ Status: `active ─(mate/draw/flag/resign)→ finished`, `active ─ABANDON or n
 same `updatedAt` sets `synced:true`; `mergeGames` takes the remote version only when it is newer.
 
 Invariant: at most one `active` game is resumed (`activeGame` = most recently updated). Finished,
-abandoned and deleted games are terminal except that `deleted` can override any status.
+abandoned and deleted games are terminal except that `deleted` can override any status. The board
+writes only over the version it last wrote or loaded (`saveGameIfCurrent`, R7).
 
 ## I4 Drill (`drills`, `shared/drills.ts`)
 
@@ -269,8 +280,10 @@ from the event set, so duplicates, imports and sync order cannot corrupt it.
 ## I6 Local data owner (`meta['owner']`)
 
 `null ─first account→ uid` (guest data adopted), `uid ─same→ uid`, `uid ─other account→ uid'` (local
-copy cleared: events, outbox, session, games, analysis, meta, drills). Accepted: unsynced events of
-the previous account are discarded on a switch (they are never uploaded into another account).
+copy cleared: events, outbox, session, games, analysis, meta, drills). The previous account's
+unsynced work (outbox, unsynced games and drills) is parked in `parked[uid]` and restored, still
+unsynced, when that account signs in again on this device; it is never uploaded into another
+account (R9).
 
 ## I7 Pull cursors
 
@@ -278,7 +291,10 @@ the previous account are discarded on a switch (they are never uploaded into ano
 - Games and drills: `"server_ts|id"`, ordered by `(server_ts, id)`. One push writes all its rows with
   one `server_ts`; the old timestamp-only cursor skipped the rest of a push cut by a page boundary
   (R2). A legacy timestamp-only cursor is read as `(ts, "")`: it re-delivers that instant's rows and
-  never skips one. Accepted: a server clock moving backwards could still hide rows written in the gap.
+  never skips one.
+- Each push's `server_ts` is strictly after the user's latest row in that table (`writeTs`), so a
+  second push in the same millisecond or after the clock steps back still sorts after every cursor
+  already handed out (R8). The rate limiter ignores negative elapsed time for the same reason.
 
 ## I8 Device checkpoint (`sessions_checkpoint`)
 
@@ -311,6 +327,8 @@ duplicate` (free graph, validated by `isFeedbackStatus`). Submissions are idempo
 
 ## Reachable invalid states found (2026-11-29)
 
+No known invalid state remains open; anything found later is added here with its evidence and test.
+
 Ranked by impact. Each has a regression test that fails on the previous code.
 
 | ID | Impact | Invalid state / transition | How it was reachable | Fix | Tests |
@@ -320,6 +338,17 @@ Ranked by impact. Each has a regression test that fails on the previous code.
 | R3 | **Medium**: one run corrupts another | Run B's record holding run A's index or puzzle; run B deleted by run A's completion; attempts tagged with the wrong run | `savePuzzleRecord`, `advanceRun`, `endRun` wrote `sessions['learn']` without checking the run, and `commitAttempt` took `runId` from whatever record was current. Two tabs (one left on /session) or a late callback did it. Also: after a pack rebuild, dropping a puzzle before the current one shifted the index and skipped a puzzle. | Writes scoped by `runId` (`updateRun`), run passed to the attempt as input, index recomputed by identity | `core/runStore.test.ts`, `core/store.test.ts`, `machines/run.test.ts` |
 | R4 | **Medium**: data never synced | Events present locally, absent from the server and outbox | `importProgress` wrote events only. A restored backup stayed on one device. | Imported events also go to the outbox | `core/sync.test.ts`, `core/store.test.ts` |
 | R5 | **Low**: stuck or wrong lifecycle | (a) sync enabled while signed out; (b) `redirecting` forever after navigating to `undefined`; (c) app-wide session query dead | (a) `bindOwner(...).then(ENABLE)` landed after auth had moved on. (b) the sign-in response was used without checking status or URL. (c) `loadSession` deleted an unsupported record inside a liveQuery → `ReadOnlyError`, so Home and Session stopped seeing runs until reload. | (a) `bindThenEnable` with abort; (b) failed sign-in → `signedOut`; (c) read-only `readSession` for live queries | `machines/auth.test.ts`, `core/store.test.ts` |
+
+### Second pass (same day): the items first logged as "accepted"
+
+| ID | Impact | Invalid state / transition | How it was reachable | Fix | Tests |
+|---|---|---|---|---|---|
+| R6 | **Medium**: stuck UI, false result | A caller waiting forever on an engine that will never answer; a win on time handed out because Stockfish crashed; a cancelled request searched anyway | A Worker/WASM that fails to start or crashes (old device, memory pressure) never emitted anything: drills stuck on "checking…", review on "analysing", the game on "thinking" until the engine's clock ran out — then you "won on time". CANCEL during boot was ignored. | Engine `failed` state answers every request with FAILED; callers surface it; the engine's flag is ignored after a crash; CANCEL during boot drops the queue | `machines/engine.test.ts`, `machines/vsComputer.test.ts` |
+| R7 | **Medium**: moves lost | A stale board overwriting a newer version of the same game | The same active game open in two tabs (or advanced on another device and merged by sync): each persist wrote unconditionally, so the stale tab's next move replaced the other line. | Version-checked writes (`gameWriter`); the stale board reloads with a notice | `core/store.test.ts` "game on the board" |
+| R8 | **Medium**: rows hidden; clients locked out | A cursor past rows the device never received; every request answered 429 | Two pushes in the same millisecond (two devices) with the second's ids sorting lower, or the server clock stepping back, gave new rows a `server_ts` not after the cursor already handed out. A clock step back of one hour also made the token bucket negative, rejecting every client for about an hour. | Strictly increasing per-user `server_ts`; elapsed time clamped at 0 | `server/src/app.test.ts` |
+| R9 | **Medium**: work lost on shared devices | Unsynced attempts, games and drills of the previous account deleted | Signing in with another account on the same device before the first one had synced cleared everything local. | Park the unsynced work per account and restore it on return | `core/store.test.ts` "parked" |
+| R10 | **Low**: two numbers disagree | On-screen Rush score below the personal best for the same run | A puzzle solved in the last instant was still saving when time ran out: committed (counted in the best) but not in the score. | Count a decided-but-saving puzzle when the run ends | `machines/rush.test.ts` |
+| R11 | **Low**: writes after stop | A stopped sync still pulling and writing locally | DISABLE stopped the sync actor but its flush promise kept running. | The flush takes the actor's abort signal | `core/sync.test.ts` "stopped sync" |
 
 Checked and not reachable: a `solution` verdict for a non-solution spelling (`pipeline/judge.py`
 emits it only for the solution move itself, so `replay` never sees a solution-equivalent alternative); a reply landing

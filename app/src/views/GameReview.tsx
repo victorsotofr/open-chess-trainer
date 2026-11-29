@@ -39,23 +39,25 @@ function useAnalysis(game: GameRecord) {
   // undefined = still loading, null = not analysed yet (distinct on purpose)
   const cached = useLive(async () => (await db.analysis.get(game.gameId)) ?? null, [game.gameId], undefined as GameAnalysis | null | undefined)
   const [live, setLive] = useState<(PositionEval | null)[]>([])
+  const [failed, setFailed] = useState<string | null>(null)
   const done = isCurrent(cached, game)
   const loaded = cached !== undefined
   useEffect(() => {
     if (!loaded || done) return
     const abort = new AbortController()
-    void analyseGame(game, abort.signal, setLive)
+    setFailed(null)
+    analyseGame(game, abort.signal, setLive).catch((e) => { if (!abort.signal.aborted) setFailed(String(e?.message ?? e)) })
     return () => abort.abort()
     // keyed on identity + length: a sync touching the record must not restart the analysis
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded, done, game.gameId, game.moves.length])
-  return done ? cached!.positions : live
+  return { positions: done ? cached!.positions : live, failed: done ? null : failed }
 }
 
 function Review({ game }: { game: GameRecord }) {
   const nav = useNavigate()
   const ask = useConfirm()
-  const positions = useAnalysis(game)
+  const { positions, failed } = useAnalysis(game)
   const ai = useAi()
   const [ply, setPly] = useState(game.moves.length)
   const [copied, setCopied] = useState(false)
@@ -238,7 +240,9 @@ function Review({ game }: { game: GameRecord }) {
               {ai?.enabled && <button className="btn" onClick={() => reviewWithCoach(game.gameId)}>♞ Review with coach</button>}
             </div>
           </div>
-        ) : <p className="text-[12px] text-muted">Stockfish is analysing every position (about 20 s).</p>}
+        ) : failed
+          ? <p className="text-[12px] text-bad" role="alert">[x] Stockfish could not run in this browser ({failed}). Nothing was analysed; reload the page to try again.</p>
+          : <p className="text-[12px] text-muted">Stockfish is analysing every position (about 20 s).</p>}
 
         <SectionLabel n="02">Who was winning</SectionLabel>
         <EvalChart positions={positions} sans={frames.slice(1).map((f) => f.san ?? "")} color={game.color} ply={ply} issues={issues} onJump={go} />

@@ -53,6 +53,8 @@ export interface GameContext {
   startedAt: string
   endedAt: string | null
   coached: boolean
+  /** Stockfish could not start or crashed: the game is paused (resign, abandon or leave it). */
+  engineError: string | null
   factory?: EngineFactory
   now: () => number
 }
@@ -135,7 +137,7 @@ const loss = (c: GameContext, reason: string, status: GameRecord['status'] = 'fi
 export const vsComputer = setup({
   types: {} as {
     context: GameContext
-    events: GameEvent | { type: 'ENGINE'; result: SearchResult }
+    events: GameEvent | { type: 'ENGINE'; result: SearchResult } | { type: 'ENGINE_FAILED'; reason: string }
     input: { restore?: GameRecord | null; factory?: EngineFactory; now?: () => number }
   },
   actors: { engine: engineMachine },
@@ -158,22 +160,29 @@ export const vsComputer = setup({
     canTakeback: ({ context }) => context.moves.length > 0,
     hasRestore: ({ context }) => !!context.gameId,
     timed: ({ context }) => !!context.clocks,
+    /** a crashed engine never loses on time: that result would be our failure, not a win */
+    engineCanFlag: ({ context }) => !!context.clocks && !context.engineError,
   },
 }).createMachine({
   id: 'vsComputer',
   context: ({ input }) => ({
     gameId: '', color: 'white', level: 3, initialFen: START_FEN, tc: null, clocks: null, turnStartedAt: 0, moves: [], fen: START_FEN,
-    result: null, status: 'active', expected: null, hintExpected: null, seq: 0, hint: null, startedAt: '', endedAt: null, coached: false,
+    result: null, status: 'active', expected: null, hintExpected: null, seq: 0, hint: null, startedAt: '', endedAt: null, coached: false, engineError: null,
     factory: input.factory, now: input.now ?? Date.now,
     ...(input.restore ? fromRecord(input.restore) : {}),
   }),
   invoke: {
     id: 'engine', src: 'engine', input: ({ context }) => ({ factory: context.factory }),
     onSnapshot: { actions: enqueueActions(({ context, event, enqueue }) => {
+      if (event.snapshot.value === 'failed') {
+        if (!context.engineError) enqueue.raise({ type: 'ENGINE_FAILED', reason: event.snapshot.context.error ?? 'engine unavailable' })
+        return
+      }
       const last = event.snapshot.context.last as SearchResult | null
       if (last && (last.id === context.expected || last.id === context.hintExpected)) enqueue.raise({ type: 'ENGINE', result: last })
     }) },
   },
+  on: { ENGINE_FAILED: { actions: assign({ engineError: ({ event }) => event.reason, hintExpected: null }) } },
   initial: 'boot',
   states: {
     boot: { always: [{ guard: 'hasRestore', target: 'playing' }, { target: 'setup' }] },
@@ -225,7 +234,7 @@ export const vsComputer = setup({
             assign(({ context }) => ({ turnStartedAt: context.now(), seq: context.seq + 1, expected: `${context.gameId}:${context.moves.length}:${context.seq + 1}` })),
             sendTo('engine', ({ context }) => ({ type: 'SEARCH', req: engineRequest(context) })),
           ],
-          after: { ENGINE_FLAG: { guard: 'timed', target: '#vsComputer.over', actions: [sendTo('engine', { type: 'CANCEL' }), assign(({ context }) => ({
+          after: { ENGINE_FLAG: { guard: 'engineCanFlag', target: '#vsComputer.over', actions: [sendTo('engine', { type: 'CANCEL' }), assign(({ context }) => ({
             result: { winner: context.color, reason: 'time' }, status: 'finished' as const, endedAt: new Date(context.now()).toISOString(), expected: null,
             clocks: context.clocks && { ...context.clocks, [other(context.color)]: 0 } }))] } },
           on: {

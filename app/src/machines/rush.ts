@@ -14,7 +14,7 @@
 import { assign, setup } from 'xstate'
 import { puzzleSession } from './puzzleSession'
 import type { Exercise } from '../lib/types'
-import type { AttemptEvent, Progress } from '@shared/progress'
+import type { AttemptEvent, Progress, PuzzleId } from '@shared/progress'
 
 export const RUSH_MS = 3 * 60_000
 export const RUSH_STRIKES = 3
@@ -25,11 +25,11 @@ export interface RushContext {
   index: number
   score: number
   strikes: number
-  results: { puzzleId: number; ok: boolean }[]
+  results: { puzzleId: PuzzleId; ok: boolean }[]
   endsAt: number
 }
 
-type DoneOutput = { outcome: { kind: string; result: string } | null; puzzleId: number }
+type DoneOutput = { outcome: { kind: string; result: string } | null; puzzleId: PuzzleId }
 
 /** Ramp: shuffle within each chapter, then walk chapters in order (easier first). */
 export function rushQueue(pool: Exercise[], rand: () => number = Math.random): Exercise[] {
@@ -66,6 +66,15 @@ export function rushBest(progress: Progress): { best: number; runs: number } {
 export const rushMachine = setup({
   types: {} as { context: RushContext; events: { type: 'START'; queue: Exercise[]; now?: number } | { type: 'RESTART' } | { type: 'QUIT' } },
   actors: { puzzleSession },
+  actions: {
+    countDecided: assign(({ context, self }) => {
+      const child = self.getSnapshot().children.puzzle as { getSnapshot: () => { context: { outcome: { kind: string } | null; ex: Exercise } } } | undefined
+      const o = child?.getSnapshot().context.outcome
+      if (!o || context.results.length > context.index) return {}
+      const ok = o.kind !== 'failed'
+      return { score: context.score + (ok ? 1 : 0), strikes: context.strikes + (ok ? 0 : 1), results: [...context.results, { puzzleId: child!.getSnapshot().context.ex.id, ok }] }
+    }),
+  },
   delays: { TIME_LEFT: ({ context }) => Math.max(0, context.endsAt - Date.now()) },
   guards: {
     solved: ({ event }) => { const o = (event as unknown as { output: DoneOutput }).output.outcome; return !!o && o.kind !== 'failed' },
@@ -83,8 +92,10 @@ export const rushMachine = setup({
       })) } },
     },
     running: {
-      after: { TIME_LEFT: 'over' },
-      on: { QUIT: 'over' },
+      // a puzzle already decided but still saving when the run ends is committed anyway (the move was
+      // made in time), so it is counted here too: the on-screen score always equals the stored best
+      after: { TIME_LEFT: { target: 'over', actions: 'countDecided' } },
+      on: { QUIT: { target: 'over', actions: 'countDecided' } },
       initial: 'puzzle',
       states: {
         puzzle: {

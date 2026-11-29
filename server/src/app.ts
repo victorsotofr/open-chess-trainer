@@ -57,6 +57,16 @@ export function parseCursor(since: string | undefined): { ts: string; id: string
   const i = s.indexOf('|') // the timestamp never contains '|'; an id might
   return i < 0 ? { ts: s, id: '' } : { ts: s.slice(0, i), id: s.slice(i + 1) }
 }
+/**
+ * Write time for one push: strictly after this user's latest row in the table, even when two pushes
+ * land in the same millisecond or the server clock steps back. A device that pulled in between
+ * holds a cursor at the previous push, so every later row must sort after it.
+ */
+function writeTs(db: DB, table: 'games' | 'drills', uid: string): string {
+  const max = (db.prepare(`SELECT MAX(server_ts) AS m FROM ${table} WHERE user_id = ?`).get(uid) as { m: string | null }).m
+  const now = Date.now()
+  return new Date(max ? Math.max(now, Date.parse(max) + 1) : now).toISOString()
+}
 const nextCursor = (rows: CursorRow[], since: string | undefined) => (rows.length ? `${rows[rows.length - 1].server_ts}|${rows[rows.length - 1].id}` : since ?? '')
 
 export function createApp({ config, db, resolveUser, authHandler, gh, log = console.error, aiFetch, aiIdleMs }: Deps) {
@@ -69,7 +79,8 @@ export function createApp({ config, db, resolveUser, authHandler, gh, log = cons
     const key = c.req.header('x-forwarded-for')?.split(',')[0].trim() || c.req.header('cf-connecting-ip') || 'local'
     const now = Date.now()
     const b = buckets.get(key) ?? { tokens: RATE.capacity, at: now }
-    b.tokens = Math.min(RATE.capacity, b.tokens + ((now - b.at) / 1000) * RATE.perSec)
+    // a clock that steps back must not drain the bucket (negative elapsed time locked clients out)
+    b.tokens = Math.min(RATE.capacity, b.tokens + (Math.max(0, now - b.at) / 1000) * RATE.perSec)
     b.at = now
     if (b.tokens < 1) return c.json({ error: 'too many requests' }, 429, { 'retry-after': '5' })
     b.tokens -= 1
@@ -193,7 +204,7 @@ export function createApp({ config, db, resolveUser, authHandler, gh, log = cons
     if (!body || !Array.isArray(body.games) || body.games.length > 200) return c.json({ error: 'expected {games: GameRecord[]} (max 200)' }, 400)
     if (!body.games.every(isGameRecord)) return c.json({ error: 'malformed game' }, 400)
     const uid = c.get('user').id
-    const ts = new Date().toISOString()
+    const ts = writeTs(db, 'games', uid)
     const up = db.prepare(`INSERT INTO games (user_id, game_id, updated_at, server_ts, payload) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(user_id, game_id) DO UPDATE SET updated_at = excluded.updated_at, server_ts = excluded.server_ts, payload = excluded.payload
       WHERE excluded.updated_at > games.updated_at`)
@@ -213,7 +224,7 @@ export function createApp({ config, db, resolveUser, authHandler, gh, log = cons
     if (!body || !Array.isArray(body.drills) || body.drills.length > 500) return c.json({ error: 'expected {drills: DrillRecord[]} (max 500)' }, 400)
     if (!body.drills.every(isDrillRecord)) return c.json({ error: 'malformed drill' }, 400)
     const uid = c.get('user').id
-    const ts = new Date().toISOString()
+    const ts = writeTs(db, 'drills', uid)
     const up = db.prepare(`INSERT INTO drills (user_id, drill_id, updated_at, server_ts, payload) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(user_id, drill_id) DO UPDATE SET updated_at = excluded.updated_at, server_ts = excluded.server_ts, payload = excluded.payload
       WHERE excluded.updated_at > drills.updated_at`)

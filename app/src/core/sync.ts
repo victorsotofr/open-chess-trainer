@@ -7,12 +7,15 @@ import { OfflineError } from '../machines/sync'
 import type { AttemptEvent } from '@shared/progress'
 import type { SessionRecord } from '@shared/session'
 
-async function api(path: string, init?: RequestInit): Promise<Response> {
+/** `signal`: a stopped sync (sign-out, DISABLE) aborts its requests and runs no further step. */
+async function api(path: string, init?: RequestInit, signal?: AbortSignal): Promise<Response> {
+  signal?.throwIfAborted()
   if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new OfflineError('offline')
   let r: Response
   try {
-    r = await fetch(path, { credentials: 'include', headers: { 'content-type': 'application/json' }, ...init })
-  } catch {
+    r = await fetch(path, { credentials: 'include', headers: { 'content-type': 'application/json' }, ...init, signal })
+  } catch (e) {
+    if (signal?.aborted) throw e
     throw new OfflineError('network unreachable')
   }
   if (r.status === 502 || r.status === 503 || r.status === 504) throw new OfflineError(`server unavailable (${r.status})`)
@@ -44,15 +47,16 @@ export function deviceLabel(): string {
   return 'this device'
 }
 
-export async function flush(): Promise<{ pushed: number; pulled: number }> {
+export async function flush(signal?: AbortSignal): Promise<{ pushed: number; pulled: number }> {
+  const step = () => signal?.throwIfAborted()
   // 1. push the outbox; delete only what the server acknowledged
   const out = await db.outbox.toArray()
   let pushed = 0
   for (let i = 0; i < out.length; i += 500) {
     const chunk = out.slice(i, i + 500)
-    const r = await api('/api/events', { method: 'POST', body: JSON.stringify({ events: chunk.map((o) => o.event) }) })
+    const r = await api('/api/events', { method: 'POST', body: JSON.stringify({ events: chunk.map((o) => o.event) }) }, signal)
     const { acked } = (await r.json()) as { acked: string[] }
-    await db.outbox.bulkDelete(acked)
+    step(); await db.outbox.bulkDelete(acked)
     pushed += acked.length
   }
   // 2. pull only what is new since the last cursor (idempotent merge by attemptId) + shared profile
@@ -60,11 +64,11 @@ export async function flush(): Promise<{ pushed: number; pulled: number }> {
   let prog: { events: AttemptEvent[]; cursor: number; more: boolean; profile: { timeZone?: string; dailyGoal?: number } | null }
   let pulled = 0
   do {
-    prog = (await (await api(`/api/progress?since=${cursor}`)).json())
-    await db.events.bulkPut(prog.events)
+    prog = (await (await api(`/api/progress?since=${cursor}`, undefined, signal)).json())
+    step(); await db.events.bulkPut(prog.events)
     pulled += prog.events.length
     cursor = prog.cursor
-    await setMeta('eventsCursor', cursor)
+    step(); await setMeta('eventsCursor', cursor)
   } while (prog.more)
   if (prog.profile) {
     const p = await getProfile()
@@ -74,38 +78,38 @@ export async function flush(): Promise<{ pushed: number; pulled: number }> {
   // 3. checkpoint this device's active session (only synced checkpoints are resumable elsewhere)
   const p = await getProfile()
   const s = await loadSession()
-  await api(`/api/sessions/${encodeURIComponent(p.deviceId)}`, { method: 'PUT', body: JSON.stringify({ device: deviceLabel(), record: s && s.index < s.queue.length ? s : null }) })
+  await api(`/api/sessions/${encodeURIComponent(p.deviceId)}`, { method: 'PUT', body: JSON.stringify({ device: deviceLabel(), record: s && s.index < s.queue.length ? s : null }) }, signal)
   // 4. games vs computer: push unsynced, pull new (newest updatedAt wins)
   const unsynced = (await db.gamesV2.toArray()).filter((g) => !g.synced && g.moves.length > 0)
   for (let i = 0; i < unsynced.length; i += 100) {
     const chunk = unsynced.slice(i, i + 100).map(({ synced: _s, ...g }) => g)
-    const r = await api('/api/games', { method: 'POST', body: JSON.stringify({ games: chunk }) })
+    const r = await api('/api/games', { method: 'POST', body: JSON.stringify({ games: chunk }) }, signal)
     const { acked } = (await r.json()) as { acked: string[] }
-    await markSynced(db.gamesV2, acked, new Map(chunk.map((g) => [g.gameId, g.updatedAt])))
+    step(); await markSynced(db.gamesV2, acked, new Map(chunk.map((g) => [g.gameId, g.updatedAt])))
   }
   let gc = await getMeta<string>('gamesCursor', '')
   let gp: { games: GameRecord[]; cursor: string; more: boolean }
   do {
-    gp = (await (await api(`/api/games?since=${encodeURIComponent(gc)}`)).json())
-    await mergeGames(gp.games)
+    gp = (await (await api(`/api/games?since=${encodeURIComponent(gc)}`, undefined, signal)).json())
+    step(); await mergeGames(gp.games)
     gc = gp.cursor
-    await setMeta('gamesCursor', gc)
+    step(); await setMeta('gamesCursor', gc)
   } while (gp.more)
   // 5. drills: same rule as games
   const drills = (await db.drills.toArray()).filter((d) => !d.synced)
   for (let i = 0; i < drills.length; i += 200) {
     const chunk = drills.slice(i, i + 200).map(({ synced: _s, ...d }) => d)
-    const r = await api('/api/drills', { method: 'POST', body: JSON.stringify({ drills: chunk }) })
+    const r = await api('/api/drills', { method: 'POST', body: JSON.stringify({ drills: chunk }) }, signal)
     const { acked } = (await r.json()) as { acked: string[] }
-    await markSynced(db.drills, acked, new Map(chunk.map((d) => [d.drillId, d.updatedAt])))
+    step(); await markSynced(db.drills, acked, new Map(chunk.map((d) => [d.drillId, d.updatedAt])))
   }
   let dc = await getMeta<string>('drillsCursor', '')
   let dp: { drills: DrillRecord[]; cursor: string; more: boolean }
   do {
-    dp = (await (await api(`/api/drills?since=${encodeURIComponent(dc)}`)).json())
-    await mergeDrills(dp.drills)
+    dp = (await (await api(`/api/drills?since=${encodeURIComponent(dc)}`, undefined, signal)).json())
+    step(); await mergeDrills(dp.drills)
     dc = dp.cursor
-    await setMeta('drillsCursor', dc)
+    step(); await setMeta('drillsCursor', dc)
   } while (dp.more)
   return { pushed: pushed + unsynced.length + drills.length, pulled }
 }

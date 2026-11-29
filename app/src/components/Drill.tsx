@@ -12,7 +12,7 @@ import { judgeMove, sanOf } from '../lib/drills'
 import { THEMES, type ThemeId } from '../lib/motifs'
 import type { DrillRecord } from '@shared/drills'
 
-type Phase = 'solve' | 'checking' | 'right' | 'wrong' | 'shown'
+type Phase = 'solve' | 'checking' | 'right' | 'wrong' | 'shown' | 'unchecked'
 
 export default function Drill({ drill, context, onResult, onNext, nextLabel = 'Next', explain }: {
   drill: Pick<DrillRecord, 'fen' | 'played' | 'best' | 'bestCp' | 'drop' | 'theme'>
@@ -39,7 +39,12 @@ export default function Drill({ drill, context, onResult, onNext, nextLabel = 'N
     const m = g.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] })
     setFen(g.fen()); setTried({ uci, san: m.san }); setPhase('checking')
     let ok = judgeMove(drill, uci, null)
-    if (ok === null) ok = g.isCheckmate() ? true : judgeMove(drill, uci, g.isGameOver() ? 0 : (await judge.current!.evaluate(g.fen())).cp)
+    if (ok === null && g.isCheckmate()) ok = true
+    else if (ok === null && g.isGameOver()) ok = judgeMove(drill, uci, 0)
+    else if (ok === null) {
+      // the engine could not run: say so and record nothing (never a guessed verdict)
+      try { ok = judgeMove(drill, uci, (await judge.current!.evaluate(g.fen())).cp) } catch { setPhase('unchecked'); return }
+    }
     if (!reported.current) { reported.current = true; onResult(!!ok) }
     setPhase(ok ? 'right' : 'wrong')
   }
@@ -72,10 +77,11 @@ export default function Drill({ drill, context, onResult, onNext, nextLabel = 'N
         {phase === 'checking' && <div className="label">&gt; checking {tried?.san} with Stockfish…</div>}
         {phase === 'right' && <div className="text-good">[ok] {tried?.san} works{tried?.uci !== drill.best ? ` (the engine's choice was ${bestSan})` : ''}.{theme ? ` Theme: ${theme.name}.` : ''}</div>}
         {phase === 'wrong' && <div className="text-bad">[x] {tried?.san} {tried?.uci === drill.played ? 'is the move you played.' : 'still loses too much.'}</div>}
+        {phase === 'unchecked' && <div className="text-info">[i] {tried?.san} could not be checked: Stockfish did not run in this browser. Nothing was recorded.</div>}
         {phase === 'shown' && <div>The better move: <b className="text-good">{bestSan}</b> (green). Your move in red.{theme ? ` Theme: ${theme.name}.` : ''}</div>}
         {explain && phase !== 'solve' && phase !== 'checking' && <div className="mt-2 border-l-2 border-line-strong pl-3 font-sans text-ink/90">{explain}</div>}
         <div className="mt-2 flex flex-wrap gap-2">
-          {phase === 'wrong' && <button className="btn" onClick={() => { setFen(drill.fen); setTried(null); setPhase('solve') }}>Try again</button>}
+          {(phase === 'wrong' || phase === 'unchecked') && <button className="btn" onClick={() => { setFen(drill.fen); setTried(null); setPhase('solve') }}>Try again</button>}
           {(phase === 'wrong' || phase === 'solve') && <button className="btn" onClick={() => { if (!reported.current) { reported.current = true; onResult(false) } setPhase('shown') }}>Show the move</button>}
           {onNext && phase !== 'solve' && phase !== 'checking' && <button className="btn btn-primary" onClick={onNext}>{nextLabel}</button>}
         </div>

@@ -67,7 +67,7 @@ function useAnalysePending(pending: ReturnType<typeof useCoach>['pending']) {
   useEffect(() => {
     if (!next) return
     const abort = new AbortController()
-    void analyseGame(next, abort.signal)
+    analyseGame(next, abort.signal).catch(() => {}) // no engine: the coach just has no new analysis
     return () => abort.abort()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [next?.gameId, next?.moves.length])

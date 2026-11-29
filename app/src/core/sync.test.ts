@@ -84,3 +84,18 @@ describe('import: restored events reach the server', () => {
     expect(await db.outbox.count()).toBe(0)
   })
 })
+
+describe('flush: a stopped sync stops (sign-out, DISABLE)', () => {
+  it('aborting mid-flush writes nothing more locally and sends no further request', async () => {
+    await saveGame(game(['e2e4'], '2026-11-29T10:00:01.000Z'))
+    const ctl = new AbortController()
+    const calls: string[] = []
+    server({ '/api/games': () => ctl.abort() })
+    const real = globalThis.fetch
+    vi.stubGlobal('fetch', (path: string, init?: RequestInit) => { calls.push(`${init?.method ?? 'GET'} ${path.split('?')[0]}`); return real(path, init) })
+    await expect(flush(ctl.signal)).rejects.toThrow()
+    expect(calls.at(-1)).toBe('POST /api/games') // no games pull, no drills
+    expect((await db.gamesV2.get('g1'))!.synced).toBe(false) // the ack after the abort is not applied
+  })
+})
+

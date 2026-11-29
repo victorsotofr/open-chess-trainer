@@ -4,11 +4,13 @@
  *   booting ──uciok/readyok──▶ ready ──SEARCH{id}──▶ searching ──bestmove──▶ ready  (emits RESULT{id})
  *                                 ▲                     │ SEARCH{newer id}: send `stop`, drop the old result,
  *                                 └──── CANCEL ─────────┘ then run only the newest request
+ *   booting ──no readyok in BOOT_TIMEOUT / worker error──▶ failed     any ──worker error──▶ failed
+ *   failed: every pending and later request is answered with FAILED{id} (callers never wait forever)
  *
  * Every request carries an id; a result is delivered only if its id is still current, so an
  * old analysis can never land on a new game or position.
  */
-import { assign, enqueueActions, fromCallback, setup, type ActorRefFrom } from 'xstate'
+import { assign, emit, enqueueActions, fromCallback, setup, type ActorRefFrom } from 'xstate'
 import workerUrl from '../../node_modules/stockfish/bin/stockfish-18-lite-single.js?url'
 import wasmUrl from '../../node_modules/stockfish/bin/stockfish-18-lite-single.wasm?url'
 
@@ -28,21 +30,23 @@ export interface SearchResult { id: string; bestmove: string; score: { cp?: numb
 
 export interface LineSink { post: (cmd: string) => void; terminate: () => void }
 /** Factory so tests can inject a fake engine. */
-export type EngineFactory = (onLine: (line: string) => void) => LineSink
+export type EngineFactory = (onLine: (line: string) => void, onError?: (reason: string) => void) => LineSink
 
-export const workerEngine: EngineFactory = (onLine) => {
+export const workerEngine: EngineFactory = (onLine, onError) => {
   const w = new Worker(`${workerUrl}#${encodeURIComponent(new URL(wasmUrl, location.href).href)}`)
   w.onmessage = (e) => onLine(typeof e.data === 'string' ? e.data : String(e.data))
+  w.onerror = (e) => { e.preventDefault(); onError?.(e.message || 'worker error') }
   return { post: (c) => w.postMessage(c), terminate: () => w.terminate() }
 }
 
 const CANCELLED = '__cancelled'
 
-type Ctx = { factory: EngineFactory; current: SearchRequest | null; queued: SearchRequest | null; last: SearchResult | null; info: { cp?: number; mate?: number; pv: string[] } }
+type Ctx = { factory: EngineFactory; current: SearchRequest | null; queued: SearchRequest | null; last: SearchResult | null; info: { cp?: number; mate?: number; pv: string[] }; error: string | null }
 type Ev =
   | { type: 'SEARCH'; req: SearchRequest }
   | { type: 'CANCEL' }
   | { type: 'LINE'; line: string }
+  | { type: 'FAIL'; reason: string }
 
 function parseInfo(line: string) {
   const score = /score (cp|mate) (-?\d+)/.exec(line)
@@ -51,10 +55,15 @@ function parseInfo(line: string) {
 }
 
 export const engineMachine = setup({
-  types: {} as { context: Ctx; events: Ev; input: { factory?: EngineFactory }; emitted: { type: 'RESULT'; result: SearchResult } },
+  types: {} as { context: Ctx; events: Ev; input: { factory?: EngineFactory }; emitted: { type: 'RESULT'; result: SearchResult } | { type: 'FAILED'; id: string; reason: string } },
+  delays: { BOOT_TIMEOUT: 20_000 },
   actors: {
     worker: fromCallback<{ type: 'POST'; cmd: string }, { factory: EngineFactory }>(({ sendBack, receive, input }) => {
-      const eng = input.factory((line) => sendBack({ type: 'LINE', line }))
+      let eng: LineSink
+      try { eng = input.factory((line) => sendBack({ type: 'LINE', line }), (reason) => sendBack({ type: 'FAIL', reason })) } catch (e) {
+        sendBack({ type: 'FAIL', reason: String(e) })
+        return () => {}
+      }
       receive((e) => eng.post(e.cmd))
       eng.post('uci')
       return () => eng.terminate()
@@ -72,12 +81,15 @@ export const engineMachine = setup({
   },
 }).createMachine({
   id: 'engine',
-  context: ({ input }) => ({ factory: input?.factory ?? workerEngine, current: null, queued: null, last: null, info: { pv: [] } }),
+  context: ({ input }) => ({ factory: input?.factory ?? workerEngine, current: null, queued: null, last: null, info: { pv: [] }, error: null }),
   invoke: { id: 'worker', systemId: 'worker', src: 'worker', input: ({ context }) => ({ factory: context.factory }) },
+  on: { FAIL: { target: '.failed', actions: assign({ error: ({ event }) => event.reason }) } },
   initial: 'booting',
   states: {
     booting: {
+      after: { BOOT_TIMEOUT: { target: 'failed', actions: assign({ error: 'Stockfish did not start' }) } },
       on: {
+        CANCEL: { actions: assign({ queued: null }) },
         LINE: [
           { guard: 'isUciOk', actions: { type: 'post', params: { cmds: ['setoption name Hash value 16', 'isready'] } } },
           { guard: 'isReadyOk', target: 'ready' },
@@ -125,6 +137,15 @@ export const engineMachine = setup({
         ],
         SEARCH: { actions: [assign({ queued: ({ event }) => event.req }), { type: 'post', params: { cmds: ['stop'] } }] },
         CANCEL: { actions: [assign({ queued: null }), { type: 'post', params: { cmds: ['stop'] } }, assign({ current: ({ context }) => context.current && { ...context.current, id: CANCELLED } })] },
+      },
+    },
+    failed: {
+      entry: [enqueueActions(({ context, enqueue }) => {
+        for (const r of [context.current, context.queued]) if (r && r.id !== CANCELLED) enqueue.emit({ type: 'FAILED', id: r.id, reason: context.error ?? 'engine unavailable' })
+      }), assign({ current: null, queued: null })],
+      on: {
+        SEARCH: { actions: emit(({ context, event }) => ({ type: 'FAILED' as const, id: event.req.id, reason: context.error ?? 'engine unavailable' })) },
+        FAIL: {}, // already failed
       },
     },
   },

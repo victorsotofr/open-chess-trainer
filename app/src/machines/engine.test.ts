@@ -71,4 +71,55 @@ describe('engine', () => {
     await tick(60)
     expect(log).toContain('setoption name UCI_Elo value 1500')
   })
+
+  it('CANCEL while booting drops the queued request (nothing is searched once ready)', async () => {
+    const { actor, results, log } = start()
+    actor.send({ type: 'SEARCH', req: { id: 'q', fen: 'start-fen', depth: 5 } })
+    actor.send({ type: 'CANCEL' })
+    await tick(60)
+    expect(results).toEqual([])
+    expect(log.some((c) => c.startsWith('go'))).toBe(false)
+    expect(actor.getSnapshot().value).toBe('ready')
+  })
+
+  it('an engine that never boots fails every request instead of leaving callers waiting', async () => {
+    const silent: EngineFactory = () => ({ post: () => {}, terminate: () => {} })
+    const actor = createActor(engineMachine.provide({ delays: { BOOT_TIMEOUT: 30 } }), { input: { factory: silent } })
+    const failed: string[] = []
+    actor.on('FAILED', (e) => failed.push(e.id))
+    actor.start()
+    actor.send({ type: 'SEARCH', req: { id: 'a', fen: 'start-fen' } })
+    await tick(60)
+    expect(actor.getSnapshot().value).toBe('failed')
+    expect(failed).toEqual(['a'])
+    actor.send({ type: 'SEARCH', req: { id: 'b', fen: 'start-fen' } })
+    expect(failed).toEqual(['a', 'b'])
+  })
+
+  it('a worker error during a search fails that request', async () => {
+    let crash: ((r: string) => void) | undefined
+    const crashing: EngineFactory = (onLine, onError) => {
+      crash = onError
+      return { post: (c) => { if (c === 'uci') setTimeout(() => onLine('uciok')); else if (c === 'isready') setTimeout(() => onLine('readyok')) }, terminate: () => {} }
+    }
+    const actor = createActor(engineMachine, { input: { factory: crashing } })
+    const failed: { id: string; reason: string }[] = []
+    actor.on('FAILED', (e) => failed.push({ id: e.id, reason: e.reason }))
+    actor.start()
+    await tick(10)
+    actor.send({ type: 'SEARCH', req: { id: 'x', fen: 'start-fen', depth: 5 } })
+    expect(actor.getSnapshot().value).toBe('searching')
+    crash!('wasm out of memory')
+    expect(failed).toEqual([{ id: 'x', reason: 'wasm out of memory' }])
+  })
+
+  it('a factory that throws (no Worker support) fails cleanly', async () => {
+    const actor = createActor(engineMachine, { input: { factory: () => { throw new Error('Worker is not defined') } } })
+    const failed: string[] = []
+    actor.on('FAILED', (e) => failed.push(e.id))
+    actor.start()
+    actor.send({ type: 'SEARCH', req: { id: 'z', fen: 'start-fen' } })
+    expect(failed).toEqual(['z'])
+  })
 })
+

@@ -1,7 +1,8 @@
 import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it } from 'vitest'
 import Dexie, { liveQuery } from 'dexie'
-import { db, commitAttempt, startRun, savePuzzleRecord, advanceRun, endRun, loadSession, exportProgress, importProgress, getProfile, bindOwner, getMeta, bindThenEnable, readSession } from './store'
+import { db, commitAttempt, startRun, savePuzzleRecord, advanceRun, endRun, loadSession, exportProgress, importProgress, getProfile, bindOwner, getMeta, bindThenEnable, readSession, gameWriter, mergeGames } from './store'
+import { START_FEN, type GameRecord } from '@shared/game'
 import type { PuzzleProgressRecord } from '@shared/session'
 
 const rec = (p: Partial<PuzzleProgressRecord> = {}): PuzzleProgressRecord => ({
@@ -60,6 +61,26 @@ describe('account ownership', () => {
     expect(await db.events.count()).toBe(0) // bob never uploads alice's progress
     expect(await db.outbox.count()).toBe(0)
     expect(await getMeta('owner', null)).toBe('bob')
+  })
+
+  it("alice's unsynced work is parked when bob signs in, and comes back (to sync) when alice returns", async () => {
+    await bindOwner('alice')
+    await commitAttempt(rec(), { solverMoves: 1, mode: 'test' }) // queued, not yet pushed
+    await commitAttempt(rec({ attemptId: 'att-synced' }), { solverMoves: 1, mode: 'test' })
+    await db.outbox.delete('att-synced') // this one already reached the server
+    await db.gamesV2.put({ gameId: 'ga', schemaVersion: 2, status: 'finished', color: 'white', level: 3, initialFen: START_FEN, timeControl: null,
+      clocks: null, moves: ['e2e4'], result: null, startedAt: 't', updatedAt: 't', endedAt: 't', synced: false })
+    await bindOwner('bob')
+    expect(await db.outbox.count()).toBe(0)
+    expect(await db.gamesV2.count()).toBe(0)
+    await commitAttempt(rec({ attemptId: 'bob-1' }), { solverMoves: 1, mode: 'test' })
+    await bindOwner('alice')
+    expect((await db.outbox.toArray()).map((o) => o.attemptId)).toEqual(['att-1']) // bob's work is parked in turn, never mixed in
+    expect((await db.events.toArray()).map((e) => e.attemptId)).toEqual(['att-1']) // the rest comes back by sync
+    expect((await db.gamesV2.get('ga'))!.synced).toBe(false)
+    expect(await db.parked.get('alice')).toBeUndefined()
+    await bindOwner('bob')
+    expect((await db.outbox.toArray()).map((o) => o.attemptId)).toEqual(['bob-1'])
   })
 })
 
@@ -135,3 +156,40 @@ describe('run-scoped writes, imports, live reads (docs/state-machines.md R3–R5
   })
 
 })
+describe('game on the board: version-checked writes (docs/state-machines.md R7)', () => {
+  const g = (moves: string[], updatedAt: string): GameRecord => ({ gameId: 'g1', schemaVersion: 2, status: 'active', color: 'white', level: 3,
+    initialFen: START_FEN, timeControl: null, clocks: null, moves, result: null, startedAt: 't', updatedAt, endedAt: null })
+
+  it('a stale tab cannot overwrite the moves another tab made; it is told once', async () => {
+    let conflictsA = 0
+    const tabA = gameWriter(null, () => { conflictsA++ })
+    await tabA(g(['e2e4'], '2026-11-29T10:00:01.000Z'))
+    const tabB = gameWriter((await db.gamesV2.get('g1'))!, () => {}) // tab B opens the same game
+    await tabB(g(['e2e4', 'e7e5'], '2026-11-29T10:00:02.000Z'))
+    await tabA(g(['e2e4', 'c7c5'], '2026-11-29T10:00:03.000Z')) // tab A is stale
+    await tabA(g(['e2e4', 'c7c5', 'g1f3'], '2026-11-29T10:00:04.000Z'))
+    expect((await db.gamesV2.get('g1'))!.moves).toEqual(['e2e4', 'e7e5'])
+    expect(conflictsA).toBe(1)
+  })
+
+  it('rapid writes from one board chain without false conflicts (fire-and-forget)', async () => {
+    let conflicts = 0
+    const w = gameWriter(null, () => { conflicts++ })
+    void w(g(['e2e4'], '2026-11-29T10:00:01.000Z'))
+    void w(g(['e2e4', 'e7e5'], '2026-11-29T10:00:02.000Z'))
+    await w(g(['e2e4', 'e7e5', 'g1f3'], '2026-11-29T10:00:03.000Z'))
+    expect((await db.gamesV2.get('g1'))!.moves).toHaveLength(3)
+    expect(conflicts).toBe(0)
+  })
+
+  it('a newer version merged from another device also stops the stale board', async () => {
+    let conflicts = 0
+    const w = gameWriter(null, () => { conflicts++ })
+    await w(g(['e2e4'], '2026-11-29T10:00:01.000Z'))
+    await mergeGames([g(['e2e4', 'd7d5'], '2026-11-29T10:00:05.000Z')])
+    await w(g(['e2e4', 'e7e5'], '2026-11-29T10:00:06.000Z'))
+    expect((await db.gamesV2.get('g1'))!.moves).toEqual(['e2e4', 'd7d5'])
+    expect(conflicts).toBe(1)
+  })
+})
+
